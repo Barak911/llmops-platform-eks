@@ -1,0 +1,56 @@
+# Terraform
+**/.terraform/
+# NOTE: .terraform.lock.hcl IS committed — it pins provider versions across machines.
+*.tfstate
+*.tfstate.*
+*.tfplan
+tf.plan
+crash.log
+crash.*.log
+override.tf
+override.tf.json
+*_override.tf
+*_override.tf.json
+.terraformrc
+terraform.rc
+
+# Sensitive — never commit
+terraform.tfvars
+*.tfvars
+!*.tfvars.example
+backend.hcl
+*.pem
+*.key
+
+# Kube
+kubeconfig
+kubeconfig-*
+
+# OS / editors
+.DS_Store
+.idea/
+.vscode/
+*.swp
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.coverage
+.coverage.*
+htmlcov/
+*.egg-info/
+.venv/
+venv/
+.env
+
+# Node / Promptfoo
+node_modules/
+evals/output/
+
+# Docker
+*.pid
+
+# Diagram/screenshot tooling venv
+.diagrams-venv/

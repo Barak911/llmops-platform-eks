@@ -1,0 +1,13 @@
+# Copy to terraform.tfvars (gitignored) and fill in.
+# `make bootstrap` reads ACCOUNT_ID from the Makefile, not from here — keep them in sync.
+
+account_id         = "REPLACE_WITH_YOUR_AWS_ACCOUNT_ID"
+aws_profile        = "default"
+region             = "us-west-2"
+budget_alert_email = "you@example.com"
+monthly_budget_usd = 30
+
+# REQUIRED — no default. CIDRs allowed to reach the public EKS API endpoint.
+# Set to your IP as /32. 0.0.0.0/0 is shown only as a throwaway-sandbox example;
+# never use it for anything you care about.
+cluster_endpoint_public_access_cidrs = ["203.0.113.4/32"] # <- replace with YOUR_IP/32
