@@ -1,0 +1,38 @@
+# The app-of-apps root. Apply this ONE manifest after `terraform apply` and
+# Argo CD reconciles the entire platform — every child Application in
+# gitops/apps/, in sync-wave order. This single command replaces the ~16
+# manual, order-sensitive kubectl/helm steps documented in
+# docs/bring-up-and-resilience.md.
+#
+#   kubectl apply -f gitops/bootstrap/root-app.yaml
+#
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: root
+  namespace: argocd
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: default
+  source:
+    repoURL: git@github.com:Barak911/llmops-platform-eks.git
+    targetRevision: main
+    path: gitops/apps
+    directory:
+      recurse: false
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: argocd
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    retry:
+      limit: 5
+      backoff:
+        duration: 10s
+        factor: 2
+        maxDuration: 3m
+    syncOptions:
+      - ServerSideApply=true

@@ -1,0 +1,16 @@
+# Namespaces are owned centrally (wave 0) so they exist before any workload or
+# ExternalSecret that targets them. This breaks the namespace ↔ secrets ↔
+# workload ordering knot that made manual bring-up fragile.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: llm
+  labels:
+    purpose: inference
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: observability
+  labels:
+    purpose: telemetry
