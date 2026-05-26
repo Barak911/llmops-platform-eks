@@ -1,0 +1,136 @@
+# vLLM serving Llama 3.1 8B Instruct on the GPU node.
+#
+# Key design decisions:
+# - replicas: 1               — single GPU available; vertical scale only for now.
+# - nodeSelector + toleration — pin to the GPU node group, tolerate its NoSchedule taint.
+# - resources.limits.nvidia.com/gpu: 1 — drives Karpenter just-in-time GPU provisioning.
+# - startupProbe sized for the 5-10 min cold-cache model load (see probes below).
+#   Probes that fire too early would mark the pod unhealthy and restart it forever.
+# - --gpu-memory-utilization 0.90 — vLLM reserves 90% of VRAM for model + KV cache.
+# - --max-model-len 8192 — Llama 3.1 supports 128K but the KV cache blows up.
+#   8K is plenty for serving + leaves room for batched concurrent sequences.
+# - --max-num-seqs 64 — continuous batching ceiling.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: vllm
+  namespace: llm
+  labels:
+    app: vllm
+    model: llama-3.1-8b-instruct
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate   # PVC is RWO; can't have old+new pod attached at once.
+  selector:
+    matchLabels:
+      app: vllm
+  template:
+    metadata:
+      labels:
+        app: vllm
+        model: llama-3.1-8b-instruct
+    spec:
+      # Disable legacy {SVCNAME}_SERVICE_HOST / {SVCNAME}_PORT env-var injection.
+      # vLLM reads its own VLLM_PORT env var and crashes when k8s overrides it
+      # with "tcp://<svc-ip>:8000" from the same-namespace Service named `vllm`.
+      # DNS-based service discovery still works fine without these env vars.
+      enableServiceLinks: false
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
+      nodeSelector:
+        role: gpu
+      tolerations:
+        - key: nvidia.com/gpu
+          value: "true"
+          effect: NoSchedule
+      volumes:
+        - name: model-cache
+          persistentVolumeClaim:
+            claimName: vllm-model-cache
+        - name: shm
+          emptyDir:
+            medium: Memory
+            sizeLimit: 4Gi      # vLLM uses /dev/shm for its worker IPC (needed even at TP=1)
+      containers:
+        - name: vllm
+          # Pinned exactly (floating tags are a production smell). Upgrade path:
+          # move to a current vLLM with the V1 engine (chunked prefill on by
+          # default) and add FP8 weight-only quantization — the README's
+          # memory-bandwidth analysis is exactly the case quantization fixes.
+          image: vllm/vllm-openai:v0.7.3
+          imagePullPolicy: IfNotPresent
+          # vLLM writes its HuggingFace cache to /root/.cache, so it runs as
+          # root; the rest of the container is still locked down. Full non-root
+          # would require relocating the cache + fsGroup on the model PVC.
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          args:
+            - "--model=meta-llama/Llama-3.1-8B-Instruct"
+            # bfloat16 matches Llama 3.1's native dtype; A10G/L4 both support it,
+            # and it avoids fp16's activation-overflow edge cases on Llama 3.
+            - "--dtype=bfloat16"
+            - "--max-model-len=8192"
+            - "--max-num-seqs=64"
+            - "--gpu-memory-utilization=0.90"
+            - "--host=0.0.0.0"
+            - "--port=8000"
+            - "--enable-prefix-caching"               # reuses KV blocks across shared-prefix prompts
+            - "--disable-log-requests"                # too chatty for /metrics-only operation
+          env:
+            - name: HUGGING_FACE_HUB_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: hf-token
+                  key: token
+            - name: HF_HOME
+              value: /root/.cache/huggingface
+            - name: VLLM_LOGGING_LEVEL
+              value: INFO
+            - name: PYTHONUNBUFFERED          # don't buffer Python stdout — lose nothing on crash
+              value: "1"
+          ports:
+            - name: http
+              containerPort: 8000
+              protocol: TCP
+          resources:
+            requests:
+              cpu: "4"
+              memory: 16Gi
+              nvidia.com/gpu: 1
+            limits:
+              cpu: "8"
+              memory: 28Gi
+              nvidia.com/gpu: 1
+          volumeMounts:
+            - name: model-cache
+              mountPath: /root/.cache/huggingface
+            - name: shm
+              mountPath: /dev/shm
+          # Startup probe: gives the model up to ~12 min to load before any other
+          # probe is allowed to fail. Cleaner than tuning each probe individually.
+          startupProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 60
+            periodSeconds: 15
+            failureThreshold: 48          # 60s + 48*15s = 13 min total
+            timeoutSeconds: 5
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 30
+            timeoutSeconds: 5
+            failureThreshold: 5

@@ -1,0 +1,14 @@
+# Persistent storage for HuggingFace model cache so that pod restarts
+# don't re-download the 16 GB of Llama 3.1 8B weights every time.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: vllm-model-cache
+  namespace: llm
+spec:
+  accessModes:
+    - ReadWriteOnce       # gp3 is single-attach. Fine — single vLLM replica.
+  storageClassName: gp3   # default in cluster, set explicitly for documentation
+  resources:
+    requests:
+      storage: 30Gi       # Llama 3.1 8B ≈ 16 GB; 30 GB leaves room for tokenizer + future model swaps
