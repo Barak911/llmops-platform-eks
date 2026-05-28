@@ -1,0 +1,61 @@
+# LiteLLM routing config.
+#
+# Three model deployments, one virtual model name (`chat-default`) routes
+# preferentially to the local vLLM, then falls back to Anthropic, then
+# OpenRouter. Clients only know `chat-default` — provider failover is
+# invisible to them. This is the canonical Gateway pattern.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: litellm-config
+  namespace: llm
+data:
+  config.yaml: |
+    model_list:
+      # ---------- Primary: local vLLM ----------
+      - model_name: chat-default
+        litellm_params:
+          model: openai/meta-llama/Llama-3.1-8B-Instruct
+          api_base: http://vllm.llm.svc.cluster.local:8000/v1
+          api_key: dummy           # vLLM is open inside the cluster — no auth.
+          rpm: 600                  # rate-limit hint, not enforcement
+
+      # ---------- Fallback 1: Anthropic Claude Haiku 4.5 ----------
+      # Model IDs change — query `https://api.anthropic.com/v1/models` to see what's current.
+      # `-latest` aliases were deprecated; use the dated ID for stability.
+      - model_name: claude-haiku
+        litellm_params:
+          model: anthropic/claude-haiku-4-5-20251001
+          api_key: os.environ/ANTHROPIC_API_KEY
+
+      # ---------- Fallback 2: OpenRouter (any model) ----------
+      - model_name: openrouter-llama
+        litellm_params:
+          model: openrouter/meta-llama/llama-3.1-8b-instruct
+          api_key: os.environ/OPENROUTER_API_KEY
+
+    # Failover chain. When the primary throws (5xx, timeout, rate-limit),
+    # LiteLLM transparently retries against the next entry.
+    litellm_settings:
+      drop_params: true              # silently drop unsupported params (e.g. vLLM-only flags) when routing to Anthropic
+      set_verbose: false
+      # Telemetry callbacks. `prometheus` exposes /metrics for Prom scraping
+      # (request counts, latency, token usage, spend, fallback fires).
+      # `otel` emits OTLP traces — see OTEL_* env vars on the deployment for
+      # the export endpoint (the OTel Collector in observability ns).
+      callbacks: ["prometheus", "otel"]
+      fallbacks:
+        - chat-default: ["claude-haiku", "openrouter-llama"]
+
+    router_settings:
+      routing_strategy: simple-shuffle
+      num_retries: 1                 # one retry, then fall through — keeps the failover tail short
+      allowed_fails: 1              # mark a deployment unhealthy after 1 failure...
+      cooldown_time: 60             # ...and remove it from rotation for 60s, so subsequent
+                                    # requests skip the dead backend instead of re-probing it
+      timeout: 30                    # per-request timeout in seconds
+
+    general_settings:
+      # No master_key — sandbox is internal-only. In production we'd set
+      # `master_key: os.environ/LITELLM_MASTER_KEY` and require it on every request.
+      health_check_interval: 60      # background /health pings to all backends

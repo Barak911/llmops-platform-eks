@@ -1,0 +1,20 @@
+# LiteLLM is the public-facing surface of the platform (still ClusterIP in
+# sandbox; later we'd front it with an Ingress / ALB + auth).
+# Clients send requests to litellm.llm.svc.cluster.local:4000 using
+# the OpenAI SDK and never see the upstream provider mix.
+apiVersion: v1
+kind: Service
+metadata:
+  name: litellm
+  namespace: llm
+  labels:
+    app: litellm
+spec:
+  type: ClusterIP
+  selector:
+    app: litellm
+  ports:
+    - name: http
+      port: 4000
+      targetPort: http
+      protocol: TCP

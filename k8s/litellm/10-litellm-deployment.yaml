@@ -1,0 +1,124 @@
+# LiteLLM gateway/proxy. Reads config from ConfigMap, provider keys from Secret.
+#
+# Notes:
+# - 2 replicas for HA. Stateless — any pod can serve any request.
+# - enableServiceLinks: false (same lesson as vLLM: avoid k8s env-var collisions).
+# - Runs on the system nodegroup (CPU only). No GPU needed.
+# - Resource asks deliberately small — LiteLLM is just a router/proxy.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: litellm
+  namespace: llm
+  labels:
+    app: litellm
+spec:
+  replicas: 2
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  selector:
+    matchLabels:
+      app: litellm
+  template:
+    metadata:
+      labels:
+        app: litellm
+      annotations:
+        # Roll the pods when the ConfigMap changes. Raw-manifest GitOps does NOT
+        # checksum ConfigMaps automatically (neither Argo CD nor Flux do) — bump
+        # this value when 00-litellm-config.yaml changes, or install Stakater
+        # Reloader for it to happen automatically.
+        config-hash: "1"
+    spec:
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      nodeSelector:
+        role: system
+      containers:
+        - name: litellm
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          # LiteLLM's curated `-stable` channel (not a raw `latest`/`main`): a
+          # deliberate choice for a gateway you want security patches on. The
+          # backend (vLLM) is pinned to an exact version because its serving
+          # behavior must not drift. Production pins a digest + Renovate.
+          image: ghcr.io/berriai/litellm-non_root:main-stable
+          imagePullPolicy: IfNotPresent
+          args:
+            - "--config=/etc/litellm/config.yaml"
+            - "--host=0.0.0.0"
+            - "--port=4000"
+            - "--num_workers=1"               # 2 replicas × 1 worker = 2 workers cluster-wide.
+                                               # Each worker loads all provider SDKs (~700 MB);
+                                               # 2 workers/pod hit the 1Gi limit and OOMKill.
+          env:
+            - name: ANTHROPIC_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: litellm-provider-keys
+                  key: ANTHROPIC_API_KEY
+            - name: OPENROUTER_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: litellm-provider-keys
+                  key: OPENROUTER_API_KEY
+            - name: PYTHONUNBUFFERED       # flush logs immediately
+              value: "1"
+            # OpenTelemetry — emit OTLP traces to the in-cluster Collector
+            - name: OTEL_EXPORTER_OTLP_ENDPOINT
+              value: "http://otel-collector.observability.svc.cluster.local:4317"
+            - name: OTEL_EXPORTER_OTLP_PROTOCOL
+              value: "grpc"
+            - name: OTEL_SERVICE_NAME
+              value: "litellm"
+            - name: OTEL_RESOURCE_ATTRIBUTES
+              value: "deployment.environment=sandbox,service.namespace=llm"
+          ports:
+            - name: http
+              containerPort: 4000
+              protocol: TCP
+          resources:
+            requests:
+              cpu: "300m"
+              memory: 1Gi          # LiteLLM + provider SDKs need ~800 MB resident
+            limits:
+              cpu: "1500m"
+              memory: 2Gi          # headroom for request bursts
+          volumeMounts:
+            - name: config
+              mountPath: /etc/litellm
+              readOnly: true
+          startupProbe:
+            httpGet:
+              path: /health/liveliness
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 5
+            failureThreshold: 24      # 10 + 24*5 = ~2 min
+            timeoutSeconds: 3
+          readinessProbe:
+            httpGet:
+              path: /health/readiness
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /health/liveliness
+              port: http
+            periodSeconds: 30
+            timeoutSeconds: 3
+            failureThreshold: 5
+      volumes:
+        - name: config
+          configMap:
+            name: litellm-config
