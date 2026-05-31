@@ -1,0 +1,28 @@
+# Scrape LiteLLM's /metrics endpoint.
+#
+# LiteLLM exposes Prometheus metrics when started with the right env. Key metrics:
+#   litellm_requests_metric_total{model}          - request counts per model
+#   litellm_request_latency_seconds              - per-request latency histograms
+#   litellm_tokens_total{model,kind}             - tokens in/out per model
+#   litellm_spend_total{model,user}              - dollar cost per provider call
+#   litellm_deployment_success_responses_total{litellm_model_name}  - successes per backend
+#   litellm_spend_metric_total{model}            - cumulative $ per model
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: litellm
+  namespace: observability
+  labels:
+    release: kube-prometheus-stack
+spec:
+  namespaceSelector:
+    matchNames:
+      - llm
+  selector:
+    matchLabels:
+      app: litellm
+  endpoints:
+    - port: http
+      path: /metrics
+      interval: 15s
+      scrapeTimeout: 10s

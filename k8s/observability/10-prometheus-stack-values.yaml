@@ -1,0 +1,114 @@
+# values.yaml for the kube-prometheus-stack Helm chart.
+# Single-replica, sandbox-sized. Production would 3x most of this and add
+# Thanos / Mimir for long-term retention.
+#
+# Install:
+#   helm repo add prometheus-community https://prometheus-community.github.io/helm-charts
+#   helm upgrade --install kube-prometheus-stack \
+#     prometheus-community/kube-prometheus-stack \
+#     --namespace observability \
+#     --create-namespace \
+#     --version 65.x.x \
+#     -f 10-prometheus-stack-values.yaml
+
+# ---------- Prometheus ----------
+prometheus:
+  prometheusSpec:
+    retention: 7d
+    retentionSize: 8GiB
+    resources:
+      requests:
+        cpu: 200m
+        memory: 1Gi
+      limits:
+        cpu: 1000m
+        memory: 2Gi
+    storageSpec:
+      volumeClaimTemplate:
+        spec:
+          storageClassName: gp3
+          accessModes: ["ReadWriteOnce"]
+          resources:
+            requests:
+              storage: 10Gi
+    # Allow Prometheus to discover ServiceMonitors in *all* namespaces.
+    # Default only matches its own. Critical for cross-namespace scraping.
+    serviceMonitorSelectorNilUsesHelmValues: false
+    podMonitorSelectorNilUsesHelmValues: false
+    ruleSelectorNilUsesHelmValues: false
+    probeSelectorNilUsesHelmValues: false
+
+# ---------- Grafana ----------
+grafana:
+  # Admin credentials come from the `grafana-admin` Secret, materialized by ESO
+  # from AWS Secrets Manager (k8s/eso/40-externalsecret-grafana-admin.yaml) —
+  # no static password in git.
+  admin:
+    existingSecret: grafana-admin
+    userKey: admin-user
+    passwordKey: admin-password
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
+  persistence:
+    enabled: true
+    storageClassName: gp3
+    size: 2Gi
+  # Auto-discover dashboards from ConfigMaps labeled grafana_dashboard=1
+  sidecar:
+    dashboards:
+      enabled: true
+      label: grafana_dashboard
+      labelValue: "1"
+      searchNamespace: ALL
+    datasources:
+      enabled: true
+  service:
+    type: ClusterIP   # port-forward to reach. Add Ingress + auth in production.
+
+# ---------- Alertmanager ----------
+# Disable for sandbox — no upstream paging configured.
+alertmanager:
+  enabled: true
+  alertmanagerSpec:
+    # Sandbox: one small replica, ephemeral storage. The custom LLM alerts live
+    # in 70-prometheus-rules.yaml; with no real receiver wired they route to the
+    # default `null` receiver — enough to prove the alerting path end to end.
+    replicas: 1
+    resources:
+      requests: { cpu: 25m, memory: 64Mi }
+      limits: { cpu: 100m, memory: 128Mi }
+
+# ---------- Node exporter ----------
+# Default is fine; runs as DaemonSet.
+
+# ---------- kube-state-metrics ----------
+# Default is fine.
+
+# ---------- Default rules ----------
+# Disable the AWS/cloud-specific rules that don't apply to sandbox.
+defaultRules:
+  rules:
+    etcd: false           # we don't have access to managed etcd
+    kubeApiserverAvailability: true
+    kubeApiserverBurnrate: false
+    kubeApiserverHistogram: false
+    kubeApiserverSlos: false
+    kubeControllerManager: false   # managed by EKS, not visible
+    kubeProxy: false
+    kubeSchedulerAlerting: false
+    kubeSchedulerRecording: false
+    kubernetesApps: true
+    kubernetesResources: true
+    kubernetesStorage: true
+    kubernetesSystem: true
+    network: true
+    node: true
+    nodeExporterAlerting: true
+    nodeExporterRecording: true
+    prometheus: true
+    prometheusOperator: true

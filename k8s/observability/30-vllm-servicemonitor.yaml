@@ -1,0 +1,30 @@
+# Tells Prometheus to scrape vLLM's built-in /metrics endpoint.
+#
+# vLLM exposes Prometheus-format metrics on the same port as the OpenAI API.
+# Key metrics we care about:
+#   vllm:request_prompt_tokens          - prompt size distribution
+#   vllm:request_generation_tokens      - response size distribution
+#   vllm:time_to_first_token_seconds    - TTFT histogram (the UX metric)
+#   vllm:time_per_output_token_seconds  - TPS proxy (inter-token latency)
+#   vllm:gpu_cache_usage_perc           - KV cache utilization
+#   vllm:num_requests_running           - concurrent in-flight batches
+#   vllm:num_requests_waiting           - queue depth
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: vllm
+  namespace: observability      # Prometheus operator can scrape across ns
+  labels:
+    release: kube-prometheus-stack   # required for default Prometheus to pick it up
+spec:
+  namespaceSelector:
+    matchNames:
+      - llm
+  selector:
+    matchLabels:
+      app: vllm
+  endpoints:
+    - port: http              # named port on the vLLM Service
+      path: /metrics
+      interval: 15s
+      scrapeTimeout: 10s

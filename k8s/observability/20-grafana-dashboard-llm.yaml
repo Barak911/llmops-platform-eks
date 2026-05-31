@@ -1,0 +1,148 @@
+# Grafana dashboard imported automatically by the sidecar (picked up because
+# of the `grafana_dashboard: "1"` label).
+#
+# Panels are LLM-native — TTFT, TPS, KV-cache util, request flow, fallbacks.
+# These are the LLM-serving metrics that actually matter operationally, not generic CPU/memory.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: grafana-dashboard-llm
+  namespace: observability
+  labels:
+    grafana_dashboard: "1"
+data:
+  llm-platform.json: |
+    {
+      "title": "LLM Platform — vLLM + LiteLLM",
+      "uid": "llm-platform-overview",
+      "tags": ["llm", "vllm", "litellm"],
+      "schemaVersion": 39,
+      "timezone": "browser",
+      "refresh": "10s",
+      "time": { "from": "now-30m", "to": "now" },
+      "panels": [
+        {
+          "type": "stat",
+          "title": "TTFT p95",
+          "id": 1,
+          "gridPos": { "h": 4, "w": 6, "x": 0, "y": 0 },
+          "targets": [{
+            "expr": "histogram_quantile(0.95, sum by (le) (rate(vllm:time_to_first_token_seconds_bucket[5m])))",
+            "legendFormat": "p95"
+          }],
+          "fieldConfig": {
+            "defaults": { "unit": "s", "decimals": 3, "thresholds": { "steps": [
+              {"color": "green", "value": null},
+              {"color": "yellow", "value": 0.5},
+              {"color": "red", "value": 1.5}
+            ]}}
+          }
+        },
+        {
+          "type": "stat",
+          "title": "Output tokens/sec (total)",
+          "id": 2,
+          "gridPos": { "h": 4, "w": 6, "x": 6, "y": 0 },
+          "targets": [{
+            "expr": "sum(rate(vllm:generation_tokens_total[1m]))",
+            "legendFormat": "tok/s"
+          }],
+          "fieldConfig": { "defaults": { "unit": "none", "decimals": 0 } }
+        },
+        {
+          "type": "stat",
+          "title": "KV Cache Util",
+          "id": 3,
+          "gridPos": { "h": 4, "w": 6, "x": 12, "y": 0 },
+          "targets": [{
+            "expr": "vllm:gpu_cache_usage_perc",
+            "legendFormat": "GPU KV %"
+          }],
+          "fieldConfig": {
+            "defaults": { "unit": "percentunit", "decimals": 1, "thresholds": { "steps": [
+              {"color": "green", "value": null},
+              {"color": "yellow", "value": 0.7},
+              {"color": "red", "value": 0.9}
+            ]}}
+          }
+        },
+        {
+          "type": "stat",
+          "title": "Requests: running / waiting",
+          "id": 4,
+          "gridPos": { "h": 4, "w": 6, "x": 18, "y": 0 },
+          "targets": [
+            { "expr": "vllm:num_requests_running", "legendFormat": "running" },
+            { "expr": "vllm:num_requests_waiting", "legendFormat": "waiting" }
+          ],
+          "fieldConfig": {
+            "defaults": { "thresholds": { "steps": [
+              {"color": "green", "value": null},
+              {"color": "red", "value": 1}
+            ]}},
+            "overrides": [{
+              "matcher": { "id": "byName", "options": "running" },
+              "properties": [{ "id": "thresholds", "value": { "steps": [{"color": "green", "value": null}] } }]
+            }]
+          }
+        },
+        {
+          "type": "timeseries",
+          "title": "TTFT distribution over time",
+          "id": 5,
+          "gridPos": { "h": 8, "w": 12, "x": 0, "y": 4 },
+          "targets": [
+            {
+              "expr": "histogram_quantile(0.50, sum by (le) (rate(vllm:time_to_first_token_seconds_bucket[1m])))",
+              "legendFormat": "p50"
+            },
+            {
+              "expr": "histogram_quantile(0.95, sum by (le) (rate(vllm:time_to_first_token_seconds_bucket[1m])))",
+              "legendFormat": "p95"
+            },
+            {
+              "expr": "histogram_quantile(0.99, sum by (le) (rate(vllm:time_to_first_token_seconds_bucket[1m])))",
+              "legendFormat": "p99"
+            }
+          ],
+          "fieldConfig": { "defaults": { "unit": "s" } }
+        },
+        {
+          "type": "timeseries",
+          "title": "LiteLLM request rate by model",
+          "id": 6,
+          "gridPos": { "h": 8, "w": 12, "x": 12, "y": 4 },
+          "targets": [{
+            "expr": "sum by (model) (rate(litellm_requests_metric_total[1m]))",
+            "legendFormat": "{{model}}"
+          }]
+        },
+        {
+          "type": "timeseries",
+          "title": "Per-deployment success vs failure (primary vs fallback)",
+          "id": 7,
+          "gridPos": { "h": 8, "w": 12, "x": 0, "y": 12 },
+          "targets": [
+            {
+              "expr": "sum by (litellm_model_name) (rate(litellm_deployment_success_responses_total[1m]))",
+              "legendFormat": "{{litellm_model_name}} success"
+            },
+            {
+              "expr": "sum by (litellm_model_name) (rate(litellm_deployment_total_requests_total[1m]) - rate(litellm_deployment_success_responses_total[1m]))",
+              "legendFormat": "{{litellm_model_name}} failure → triggers fallback"
+            }
+          ]
+        },
+        {
+          "type": "timeseries",
+          "title": "Token spend per model (cumulative)",
+          "id": 8,
+          "gridPos": { "h": 8, "w": 12, "x": 12, "y": 12 },
+          "targets": [{
+            "expr": "sum by (model) (litellm_spend_metric_total)",
+            "legendFormat": "{{model}}"
+          }],
+          "fieldConfig": { "defaults": { "unit": "currencyUSD", "decimals": 4 } }
+        }
+      ]
+    }
