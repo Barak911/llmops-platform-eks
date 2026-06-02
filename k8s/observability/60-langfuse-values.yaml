@@ -1,0 +1,109 @@
+# Langfuse v3 (chart 1.5.31) — single-node sandbox.
+#
+# Crypto material (salt, encryptionKey, nextauth.secret) and sub-chart
+# passwords live in two Secrets created out-of-band via openssl rand:
+#   langfuse-app-secrets       — Langfuse app crypto
+#   langfuse-db-credentials    — Postgres / ClickHouse / Valkey passwords
+# Neither is in git.
+
+global:
+  security:
+    allowInsecureImages: true   # required to use bitnami legacy public images
+
+langfuse:
+  logging:
+    level: info
+    format: json
+  salt:
+    secretKeyRef:
+      name: langfuse-app-secrets
+      key: salt
+  encryptionKey:
+    secretKeyRef:
+      name: langfuse-app-secrets
+      key: encryption-key
+  nextauth:
+    url: http://localhost:3000   # we'll port-forward for the UI
+    secret:
+      secretKeyRef:
+        name: langfuse-app-secrets
+        key: nextauth-secret
+  features:
+    telemetryEnabled: false      # don't phone home from sandbox
+    signUpDisabled: false        # need this OFF to create the first user
+
+langfuseWeb:
+  replicas: 1
+  resources:
+    requests: { cpu: 200m, memory: 512Mi }
+    limits:   { cpu: 1000m, memory: 1Gi }
+
+langfuseWorker:
+  replicas: 1
+  resources:
+    requests: { cpu: 200m, memory: 512Mi }
+    limits:   { cpu: 1000m, memory: 1Gi }
+
+# ---------- Sub-charts ----------
+
+postgresql:
+  deploy: true
+  auth:
+    existingSecret: langfuse-db-credentials
+    secretKeys:
+      userPasswordKey: postgres-password
+      adminPasswordKey: postgres-password
+  primary:
+    persistence:
+      enabled: true
+      storageClass: gp3
+      size: 5Gi
+    resourcesPreset: small        # ~500m CPU / 512Mi RAM
+
+clickhouse:
+  deploy: true
+  shards: 1
+  replicaCount: 1                # default is 3 — too heavy for sandbox
+  resourcesPreset: small         # default is 2xlarge — way too big
+  clusterEnabled: true           # Langfuse still needs ON CLUSTER even on single-node
+  auth:
+    existingSecret: langfuse-db-credentials
+    existingSecretKey: clickhouse-password
+  zookeeper:
+    enabled: false               # single-node, no quorum needed
+  keeper:
+    enabled: false
+  persistence:
+    enabled: true
+    storageClass: gp3
+    size: 8Gi
+
+redis:                            # actually deploys valkey (Redis-compatible)
+  deploy: true
+  auth:
+    existingSecret: langfuse-db-credentials
+    existingSecretPasswordKey: valkey-password
+  primary:
+    persistence:
+      enabled: true
+      storageClass: gp3
+      size: 1Gi
+    resourcesPreset: nano        # tiny — just used as a queue/cache
+  replica:
+    replicaCount: 0
+
+s3:                               # bundled MinIO for blob storage
+  deploy: true
+  # The Langfuse chart doesn't auto-wire its S3 client to the MinIO root creds.
+  # We mirror MinIO's auto-generated creds (in the langfuse-s3 Secret) into a
+  # separate Secret we reference here. Without this, Langfuse hardcodes
+  # accessKey="minio" while MinIO has a 5-char auto-generated root-user, so
+  # every span upload hits InvalidAccessKeyId.
+  accessKeyId:
+    secretKeyRef:
+      name: langfuse-s3-client-credentials
+      key: access-key-id
+  secretAccessKey:
+    secretKeyRef:
+      name: langfuse-s3-client-credentials
+      key: secret-access-key

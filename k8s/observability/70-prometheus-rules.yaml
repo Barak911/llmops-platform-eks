@@ -1,0 +1,68 @@
+# LLM-native alerting rules. The Prometheus Operator (kube-prometheus-stack,
+# wave 3) selects all PrometheusRules cluster-wide (ruleSelectorNilUsesHelmValues:
+# false), so this is picked up automatically. These turn the dashboards into
+# operations: the same metrics that draw panels now page.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: llm-platform-alerts
+  namespace: observability
+  labels:
+    release: kube-prometheus-stack
+spec:
+  groups:
+    - name: llm-platform
+      rules:
+        - alert: LLMFallbackRateHigh
+          # Fraction of gateway requests the primary (vLLM) fails, forcing fallback
+          # to a hosted provider. A *ratio*, not an absolute req/s — so it means the
+          # same thing at 1 rps and 1000 rps. clamp_min(...,1) on the denominator
+          # avoids a divide-by-zero (NaN) when there's no traffic at all.
+          expr: |
+            (
+              sum(rate(litellm_deployment_total_requests_total[5m]))
+                - sum(rate(litellm_deployment_success_responses_total[5m]))
+            )
+            / clamp_min(sum(rate(litellm_deployment_total_requests_total[5m])), 1)
+            > 0.05
+          for: 10m
+          labels: { severity: warning }
+          annotations:
+            summary: "Gateway is falling back to hosted providers"
+            description: ">5% of gateway requests over 10m are failing on the vLLM primary and being served by the Anthropic/OpenRouter fallback (cost + latency impact)."
+
+        - alert: VLLMServiceDown
+          expr: up{job="vllm"} == 0
+          for: 5m
+          labels: { severity: critical }
+          annotations:
+            summary: "vLLM metrics endpoint is down"
+            description: "Prometheus cannot scrape vLLM for 5m — the primary inference backend is unhealthy or gone."
+
+        - alert: GPUPodPendingTooLong
+          expr: |
+            max(kube_pod_status_phase{namespace="llm", phase="Pending"}
+                * on(pod) group_left() kube_pod_labels{label_app="vllm"}) > 0
+          for: 10m
+          labels: { severity: warning }
+          annotations:
+            summary: "vLLM pod stuck Pending"
+            description: "A vLLM pod has been Pending for 10m — likely no GPU capacity (Karpenter exhausted its pools or the account quota is hit)."
+
+        - alert: TTFTP95High
+          expr: |
+            histogram_quantile(0.95,
+              sum by (le) (rate(vllm:time_to_first_token_seconds_bucket[5m]))) > 1
+          for: 10m
+          labels: { severity: warning }
+          annotations:
+            summary: "vLLM TTFT p95 is high"
+            description: "Time-to-first-token p95 has exceeded 1s for 10m — the GPU is likely saturated (check concurrency / KV-cache utilization)."
+
+        - alert: KVCacheNearFull
+          expr: vllm:gpu_cache_usage_perc > 0.9
+          for: 10m
+          labels: { severity: warning }
+          annotations:
+            summary: "vLLM KV-cache near capacity"
+            description: "KV-cache utilization >90% for 10m — requests will start queueing; consider scaling or reducing max-num-seqs."

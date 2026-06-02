@@ -1,0 +1,189 @@
+# OpenTelemetry Collector — receives OTLP traces from LiteLLM, fans them out
+# to Langfuse (for LLM-trace UX) and Prometheus (for span-derived metrics).
+#
+# Why use a Collector instead of LiteLLM → Langfuse directly?
+#   1. Decoupling: swap Langfuse for Datadog/Honeycomb later without touching
+#      app code — change one Collector config file.
+#   2. Sampling / filtering / redaction: apply policy in one place.
+#   3. Backpressure / buffering: protects upstream backends from spikes.
+#
+# This is the contrib distribution — includes Langfuse-compatible OTLP exporters.
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: otel-collector-config
+  namespace: observability
+data:
+  config.yaml: |
+    receivers:
+      otlp:
+        protocols:
+          grpc:
+            endpoint: 0.0.0.0:4317
+          http:
+            endpoint: 0.0.0.0:4318
+
+    processors:
+      batch:
+        send_batch_size: 512
+        timeout: 5s
+      memory_limiter:
+        check_interval: 1s
+        limit_percentage: 75
+        spike_limit_percentage: 15
+      # Drop noisy health-check spans before they hit the backend
+      filter/healthchecks:
+        traces:
+          span:
+            - 'attributes["http.target"] == "/health"'
+            - 'attributes["http.target"] == "/health/readiness"'
+            - 'attributes["http.target"] == "/health/liveliness"'
+
+    exporters:
+      # Traces → Langfuse (Langfuse exposes an OTLP-compatible ingestion endpoint).
+      otlphttp/langfuse:
+        endpoint: http://langfuse-web.observability.svc.cluster.local:3000/api/public/otel
+        headers:
+          # Langfuse uses basic auth derived from pk_/sk_ keys (see Langfuse UI -> Settings)
+          Authorization: "Basic ${env:LANGFUSE_AUTH}"
+
+      # Metrics → Prometheus (Collector exposes a /metrics endpoint Prometheus scrapes).
+      prometheus:
+        endpoint: 0.0.0.0:8889
+        const_labels:
+          source: otel-collector
+        resource_to_telemetry_conversion:
+          enabled: true
+
+      # Debug: print to stdout. Disable for production.
+      debug:
+        verbosity: basic
+
+    extensions:
+      # health_check exposes :13133/ for the kubelet liveness probe.
+      # Without this, the probe in the Deployment fails and kubelet kills
+      # the pod every ~2 minutes.
+      health_check:
+        endpoint: 0.0.0.0:13133
+
+    service:
+      extensions: [health_check]
+      pipelines:
+        traces:
+          receivers: [otlp]
+          processors: [memory_limiter, filter/healthchecks, batch]
+          exporters: [otlphttp/langfuse, debug]
+        metrics:
+          receivers: [otlp]
+          processors: [memory_limiter, batch]
+          exporters: [prometheus]
+      telemetry:
+        logs:
+          level: info
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: otel-collector
+  namespace: observability
+  labels:
+    app: otel-collector
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: otel-collector
+  template:
+    metadata:
+      labels:
+        app: otel-collector
+    spec:
+      enableServiceLinks: false   # avoid the NAME_PORT env-var collision
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: otel-collector
+          image: otel/opentelemetry-collector-contrib:0.152.1
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          args:
+            - "--config=/etc/otel/config.yaml"
+          env:
+            - name: LANGFUSE_AUTH
+              valueFrom:
+                secretKeyRef:
+                  name: langfuse-otel-auth
+                  key: basic-auth
+          ports:
+            - name: otlp-grpc
+              containerPort: 4317
+            - name: otlp-http
+              containerPort: 4318
+            - name: metrics
+              containerPort: 8889
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+          volumeMounts:
+            - name: config
+              mountPath: /etc/otel
+              readOnly: true
+          livenessProbe:
+            httpGet:
+              path: /
+              port: 13133   # health_check extension default
+            initialDelaySeconds: 10
+            periodSeconds: 30
+      volumes:
+        - name: config
+          configMap:
+            name: otel-collector-config
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: otel-collector
+  namespace: observability
+  labels:
+    app: otel-collector
+spec:
+  type: ClusterIP
+  selector:
+    app: otel-collector
+  ports:
+    - name: otlp-grpc
+      port: 4317
+      targetPort: otlp-grpc
+    - name: otlp-http
+      port: 4318
+      targetPort: otlp-http
+    - name: metrics
+      port: 8889
+      targetPort: metrics
+---
+# ServiceMonitor so Prometheus scrapes the OTel Collector's metrics-derived endpoint
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: otel-collector
+  namespace: observability
+  labels:
+    release: kube-prometheus-stack
+spec:
+  selector:
+    matchLabels:
+      app: otel-collector
+  endpoints:
+    - port: metrics
+      path: /metrics
+      interval: 15s
