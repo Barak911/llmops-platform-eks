@@ -1,0 +1,37 @@
+# Local dev — `docker compose up` brings up the proxy + Redis Stack.
+# You hit http://localhost:8080/v1/chat/completions from your laptop, no
+# cluster needed. Useful for iterating on the proxy without burning AWS spend.
+#
+# To point at a real LiteLLM, set PROXY_UPSTREAM_URL when running:
+#   PROXY_UPSTREAM_URL=https://your-litellm docker compose up
+
+services:
+  redis:
+    image: redis/redis-stack-server:7.4.0-v3
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  proxy:
+    build:
+      context: .
+    ports:
+      - "8080:8080"
+    environment:
+      PROXY_REDIS_URL: redis://redis:6379
+      PROXY_UPSTREAM_URL: ${PROXY_UPSTREAM_URL:-http://host.docker.internal:4000}
+      PROXY_REQUIRE_TENANT_HEADER: "true"
+      PROXY_SIMILARITY_THRESHOLD: "0.92"
+      PROXY_LOG_LEVEL: info
+    depends_on:
+      redis:
+        condition: service_healthy
+
+volumes:
+  redis-data:

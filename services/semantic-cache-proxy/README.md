@@ -1,0 +1,119 @@
+# semantic-cache-proxy
+
+An OpenAI-compatible semantic-similarity cache that sits between clients and
+LiteLLM. On cache hit, returns a cached response in <20ms; on miss, forwards
+the request to LiteLLM and stores the response keyed by `(tenant_id, system
+prompt hash, embedding(user message))`.
+
+## What it does
+
+```
+client ──POST /v1/chat/completions──► proxy ──(cache miss)──► LiteLLM
+                                        │                       │
+                                        │                       └─► vLLM / Anthropic / OpenRouter
+                                        │
+                                        ├─(cache hit)─► return cached body, ~10ms
+                                        │              with X-Cache: HIT header
+                                        │
+                                        └─► Redis Stack (HNSW vector index)
+                                                  KNN-1 within (tenant_id, system_hash) namespace
+```
+
+## Why each piece
+
+| Decision | What we picked | Why |
+|---|---|---|
+| Proxy vs. LiteLLM built-in | **Custom proxy** | Full control over cache-key shape, observability, multi-tenant scoping |
+| Embedding model | **sentence-transformers/all-MiniLM-L6-v2** (CPU) | Self-contained, ~5ms/embed, no external API |
+| Vector store | **Redis Stack (RediSearch)** | Single component for cache + vector index, fits in RAM at this scale |
+| Cache key | **(tenant_id, sha256(system_prompt), embed(user_msg))** | Per-tenant + per-system-prompt isolation. Prevents cross-tenant leaks AND keeps "legal assistant" and "coding assistant" responses separate within the same tenant. |
+
+Full justification for each pick is in `../../k8s/semantic-cache/README.md`.
+
+## Local development
+
+```bash
+# Spin up proxy + Redis Stack
+docker compose up --build
+
+# In another terminal — send a cache-miss
+curl -s http://localhost:8080/v1/chat/completions \
+  -H 'Content-Type: application/json' \
+  -H 'X-Tenant-Id: alice' \
+  -d '{
+    "model": "chat-default",
+    "messages": [
+      {"role": "system", "content": "Be brief."},
+      {"role": "user", "content": "What is Kubernetes?"}
+    ]
+  }' -D /dev/stderr   # show response headers — first time: X-Cache: MISS
+
+# Same request again — should now hit the cache
+# (response identical, X-Cache: HIT)
+
+# Tenant isolation — Bob sends the same prompt — should miss
+curl -s http://localhost:8080/v1/chat/completions \
+  -H 'Content-Type: application/json' \
+  -H 'X-Tenant-Id: bob' \
+  -d '{...same body...}' -D /dev/stderr  # X-Cache: MISS
+
+# Inspect metrics
+curl -s http://localhost:8080/metrics | grep cache_
+```
+
+## Configuration
+
+All settings via env vars with prefix `PROXY_`. See `src/semantic_cache_proxy/config.py`
+for the full list. Key ones:
+
+| Var | Default | Notes |
+|-----|---------|-------|
+| `PROXY_UPSTREAM_URL` | `http://litellm.llm.svc.cluster.local:4000` | LiteLLM gateway |
+| `PROXY_REDIS_URL` | `redis://localhost:6379` | Must have RediSearch module |
+| `PROXY_SIMILARITY_THRESHOLD` | `0.92` | Cosine similarity needed for a hit |
+| `PROXY_TTL_SECONDS` | `3600` | 0 = never expire |
+| `PROXY_REQUIRE_TENANT_HEADER` | `true` | If false, all unscoped requests use `tenant=default` (sandbox only) |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | `""` | Empty = no OTel export. Set to the in-cluster Collector when deployed. |
+
+## Tests
+
+```bash
+uv pip install -e ".[dev]"
+pytest -v
+```
+
+The test that matters most: `tests/test_tenant_isolation.py`. It's the security
+contract — if it ever fails, the proxy has a cross-tenant data leak. Don't ship
+without it green.
+
+`tests/test_integration_redis.py` runs `ensure_index → store → lookup` against a
+**real** `redis-stack-server` container (via testcontainers; auto-skips when
+Docker is absent). The mocked unit tests can't catch RediSearch-specific bugs —
+this is the test that caught two of them: a `NOINDEX` field that wasn't
+`SORTABLE` (index creation rejected), and the RESP3-vs-RESP2 protocol mismatch
+where `redis-py >=8` made `FT.SEARCH` return a raw dict and every lookup silently
+missed. The connection is pinned to `protocol=2` for exactly that reason — see
+the comment in `main.py`.
+
+## Production deployment
+
+Manifests are in `../../k8s/semantic-cache/` and are reconciled by Argo CD as a
+wave-2 Application (`gitops/apps/50-semantic-cache.yaml`) — no manual `kubectl
+apply`. Bringing the cluster up (`make apply` in `infra/`) is enough; Argo syncs
+the proxy + Redis Stack from git. The image it references comes from the
+`build-proxy` GitHub Actions workflow (`ghcr.io/barak911/semantic-cache-proxy`).
+
+## What's NOT in this version
+
+- **Streaming responses.** `stream: true` is rejected with 400. Caching a
+  streamed response semantically requires buffering server-side; deferred to
+  a later iteration.
+- **Cache-key cardinality limits.** A noisy tenant can fill cache memory.
+  Production would add per-tenant entry caps + LRU eviction at the proxy level.
+- **Adaptive similarity threshold.** Currently a single global float.
+  Production would let each tenant tune its own threshold via a small admin
+  API. (The `cache_similarity_score` histogram gives you the data to do this.)
+- **PII redaction before storage.** Cached responses go to Redis as-is. For
+  regulated workloads, add a redaction step here.
+
+These are deliberate scope choices, not bugs.

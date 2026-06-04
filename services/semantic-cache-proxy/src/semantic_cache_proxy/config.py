@@ -1,0 +1,92 @@
+"""Environment-driven configuration."""
+
+from __future__ import annotations
+
+from pydantic import Field
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    """All proxy configuration. Reads from env vars (PROXY_<NAME>) or .env."""
+
+    model_config = SettingsConfigDict(
+        env_prefix="PROXY_",
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
+
+    # --- Upstream ---
+    upstream_url: str = Field(
+        default="http://litellm.llm.svc.cluster.local:4000",
+        description="LiteLLM gateway base URL. Cache misses are forwarded here.",
+    )
+    upstream_timeout_seconds: float = Field(
+        default=60.0,
+        description="HTTP timeout for forwarding misses to LiteLLM.",
+    )
+
+    # --- Embedding model ---
+    embedding_model: str = Field(
+        default="sentence-transformers/all-MiniLM-L6-v2",
+        description="HuggingFace model ID for the embedding encoder. Loaded once at startup.",
+    )
+    embedding_dim: int = Field(
+        default=384,
+        description="Vector dimensionality. Must match embedding_model output.",
+    )
+
+    # --- Redis Stack ---
+    redis_url: str = Field(
+        default="redis://localhost:6379",
+        description="Redis Stack URL (must have RediSearch module loaded).",
+    )
+    redis_index_name: str = Field(
+        default="semantic-cache",
+        description="RediSearch index name. One per proxy instance.",
+    )
+    redis_key_prefix: str = Field(
+        default="cache:",
+        description="Key prefix for all cache entries in Redis.",
+    )
+
+    # --- Cache behavior ---
+    similarity_threshold: float = Field(
+        default=0.92,
+        ge=0.0,
+        le=1.0,
+        description="Cosine similarity above this = cache hit. 0.92 = strict-ish.",
+    )
+    ttl_seconds: int = Field(
+        default=3600,
+        description="TTL on each cached entry. 0 = no expiry.",
+    )
+    require_tenant_header: bool = Field(
+        default=True,
+        description=(
+            "If True, requests without X-Tenant-Id are rejected with 400. "
+            "This is the security contract — never allow unscoped cache lookups."
+        ),
+    )
+
+    # --- Observability ---
+    otel_exporter_otlp_endpoint: str = Field(
+        default="",
+        description=(
+            "OTLP endpoint for traces. Empty disables OTel export "
+            "(useful for local dev; mandatory in prod)."
+        ),
+        alias="OTEL_EXPORTER_OTLP_ENDPOINT",
+    )
+    otel_service_name: str = Field(
+        default="semantic-cache-proxy",
+        alias="OTEL_SERVICE_NAME",
+    )
+
+    # --- Server ---
+    host: str = Field(default="0.0.0.0", description="Bind host.")  # noqa: S104
+    port: int = Field(default=8080, description="Bind port.")
+    log_level: str = Field(default="info", description="uvicorn log level.")
+
+
+settings = Settings()
