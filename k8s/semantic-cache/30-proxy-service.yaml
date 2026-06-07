@@ -1,0 +1,18 @@
+# Internal endpoint. Clients (eventually) port-forward here OR an Ingress
+# upstream is added. The OpenAI SDK's `base_url` should point at this Service.
+apiVersion: v1
+kind: Service
+metadata:
+  name: semantic-cache-proxy
+  namespace: llm
+  labels:
+    app: semantic-cache-proxy
+spec:
+  type: ClusterIP
+  selector:
+    app: semantic-cache-proxy
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+      protocol: TCP

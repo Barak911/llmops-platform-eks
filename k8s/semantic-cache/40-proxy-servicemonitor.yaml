@@ -1,0 +1,20 @@
+# Tells the Prometheus Operator to scrape the proxy's /metrics.
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: semantic-cache-proxy
+  namespace: observability
+  labels:
+    release: kube-prometheus-stack
+spec:
+  namespaceSelector:
+    matchNames:
+      - llm
+  selector:
+    matchLabels:
+      app: semantic-cache-proxy
+  endpoints:
+    - port: http
+      path: /metrics
+      interval: 15s
+      scrapeTimeout: 10s

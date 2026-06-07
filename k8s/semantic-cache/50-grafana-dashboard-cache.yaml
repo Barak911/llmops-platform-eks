@@ -1,0 +1,112 @@
+# Grafana dashboard for the semantic cache. Auto-imported by the kube-prometheus-stack
+# sidecar (via the grafana_dashboard=1 label, same sidecar pattern as the other dashboards).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: grafana-dashboard-semantic-cache
+  namespace: observability
+  labels:
+    grafana_dashboard: "1"
+data:
+  semantic-cache.json: |
+    {
+      "title": "Semantic Cache — hit rate, savings, tenant breakdown",
+      "uid": "semantic-cache-overview",
+      "tags": ["llm", "cache", "semantic"],
+      "schemaVersion": 39,
+      "timezone": "browser",
+      "refresh": "10s",
+      "time": { "from": "now-30m", "to": "now" },
+      "panels": [
+        {
+          "type": "stat",
+          "title": "Cache Hit Rate",
+          "id": 1,
+          "gridPos": { "h": 4, "w": 6, "x": 0, "y": 0 },
+          "targets": [{
+            "expr": "sum(rate(cache_requests_total{result=\"hit\"}[5m])) / sum(rate(cache_requests_total{result=~\"hit|miss\"}[5m]))",
+            "legendFormat": "hit rate"
+          }],
+          "fieldConfig": {
+            "defaults": { "unit": "percentunit", "decimals": 1, "thresholds": { "steps": [
+              {"color": "red", "value": null},
+              {"color": "yellow", "value": 0.2},
+              {"color": "green", "value": 0.4}
+            ]}}
+          }
+        },
+        {
+          "type": "stat",
+          "title": "Tokens Saved (last 30m)",
+          "id": 2,
+          "gridPos": { "h": 4, "w": 6, "x": 6, "y": 0 },
+          "targets": [{
+            "expr": "sum(increase(cache_tokens_saved_total[30m]))",
+            "legendFormat": "tokens"
+          }]
+        },
+        {
+          "type": "stat",
+          "title": "Cache Latency p95 (s)",
+          "id": 3,
+          "gridPos": { "h": 4, "w": 6, "x": 12, "y": 0 },
+          "targets": [{
+            "expr": "histogram_quantile(0.95, sum by(le) (rate(cache_phase_latency_seconds_bucket{phase=\"total\"}[5m])))",
+            "legendFormat": "p95"
+          }],
+          "fieldConfig": { "defaults": { "unit": "s", "decimals": 3 } }
+        },
+        {
+          "type": "stat",
+          "title": "Rejected (no tenant header)",
+          "id": 4,
+          "gridPos": { "h": 4, "w": 6, "x": 18, "y": 0 },
+          "targets": [{
+            "expr": "sum(rate(cache_requests_total{result=\"rejected\"}[5m]))",
+            "legendFormat": "rejected/s"
+          }]
+        },
+        {
+          "type": "timeseries",
+          "title": "Requests by outcome",
+          "id": 5,
+          "gridPos": { "h": 8, "w": 12, "x": 0, "y": 4 },
+          "targets": [{
+            "expr": "sum by (result) (rate(cache_requests_total[1m]))",
+            "legendFormat": "{{result}}"
+          }]
+        },
+        {
+          "type": "histogram",
+          "title": "Similarity score distribution (hits)",
+          "id": 6,
+          "gridPos": { "h": 8, "w": 12, "x": 12, "y": 4 },
+          "targets": [{
+            "expr": "sum by (le) (increase(cache_similarity_score_bucket[5m]))",
+            "format": "heatmap",
+            "legendFormat": "{{le}}"
+          }]
+        },
+        {
+          "type": "timeseries",
+          "title": "Per-phase latency (embed / redis / upstream / total)",
+          "id": 7,
+          "gridPos": { "h": 8, "w": 12, "x": 0, "y": 12 },
+          "targets": [{
+            "expr": "histogram_quantile(0.95, sum by (le, phase) (rate(cache_phase_latency_seconds_bucket[5m])))",
+            "legendFormat": "{{phase}} p95"
+          }],
+          "fieldConfig": { "defaults": { "unit": "s" } }
+        },
+        {
+          "type": "timeseries",
+          "title": "Tokens saved per model (cumulative)",
+          "id": 8,
+          "gridPos": { "h": 8, "w": 12, "x": 12, "y": 12 },
+          "targets": [{
+            "expr": "sum by (model) (cache_tokens_saved_total)",
+            "legendFormat": "{{model}}"
+          }]
+        }
+      ]
+    }

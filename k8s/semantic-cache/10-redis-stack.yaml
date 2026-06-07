@@ -1,0 +1,85 @@
+# Redis Stack (RediSearch + vector index) for the semantic cache.
+#
+# Deployed as a plain manifest using the official `redis/redis-stack-server`
+# image — which bundles the search/vector module — rather than a Helm chart.
+# (Redis Stack does not ship as a Bitnami chart; the official image is the
+# simplest correct way to get RediSearch at sandbox scale.)
+#
+# Single node, in the `llm` namespace because the cache is on the inference
+# data path. Sandbox-only: no auth and no NetworkPolicy yet — see the README's
+# "What this doesn't cover".
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: redis-stack-data
+  namespace: llm
+spec:
+  accessModes: ["ReadWriteOnce"]
+  storageClassName: gp3
+  resources:
+    requests:
+      storage: 5Gi # ~1M cached entries at 384-dim float32 + payload
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: redis-stack
+  namespace: llm
+  labels:
+    app: redis-stack
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate # RWO volume — only one pod may mount it
+  selector:
+    matchLabels:
+      app: redis-stack
+  template:
+    metadata:
+      labels:
+        app: redis-stack
+    spec:
+      securityContext:
+        fsGroup: 1000 # makes the RWO /data volume group-writable
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: redis-stack
+          image: redis/redis-stack-server:7.4.0-v3
+          imagePullPolicy: IfNotPresent
+          ports:
+            - { name: redis, containerPort: 6379 }
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests: { cpu: 200m, memory: 512Mi }
+            limits: { cpu: "1", memory: 2Gi }
+          volumeMounts:
+            - { name: data, mountPath: /data }
+          livenessProbe:
+            tcpSocket: { port: redis }
+            initialDelaySeconds: 10
+          readinessProbe:
+            exec:
+              command: ["redis-cli", "ping"]
+            initialDelaySeconds: 5
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: redis-stack-data
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: redis-stack
+  namespace: llm
+  labels:
+    app: redis-stack
+spec:
+  selector:
+    app: redis-stack
+  ports:
+    - { name: redis, port: 6379, targetPort: redis }

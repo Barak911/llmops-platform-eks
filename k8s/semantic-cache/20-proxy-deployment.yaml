@@ -1,0 +1,100 @@
+# semantic-cache-proxy deployment.
+#
+# The image is built and pushed to GHCR by .github/workflows/build-proxy.yml
+# on every change under services/semantic-cache-proxy/.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: semantic-cache-proxy
+  namespace: llm
+  labels:
+    app: semantic-cache-proxy
+spec:
+  replicas: 2
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  selector:
+    matchLabels:
+      app: semantic-cache-proxy
+  template:
+    metadata:
+      labels:
+        app: semantic-cache-proxy
+    spec:
+      # Don't let k8s inject NAME_PORT-style
+      # env vars that collide with the proxy's PROXY_* config namespace.
+      enableServiceLinks: false
+      nodeSelector:
+        role: system
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: proxy
+          image: ghcr.io/barak911/semantic-cache-proxy:0.1.0
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          env:
+            # Cache config — explicit so it shows in `kubectl describe pod`
+            - name: PROXY_UPSTREAM_URL
+              value: "http://litellm.llm.svc.cluster.local:4000"
+            - name: PROXY_REDIS_URL
+              value: "redis://redis-stack.llm.svc.cluster.local:6379"
+            - name: PROXY_SIMILARITY_THRESHOLD
+              value: "0.92"
+            - name: PROXY_TTL_SECONDS
+              value: "3600"
+            - name: PROXY_REQUIRE_TENANT_HEADER
+              value: "true"
+            - name: PROXY_LOG_LEVEL
+              value: "info"
+
+            # OTel — point at the in-cluster Collector
+            - name: OTEL_EXPORTER_OTLP_ENDPOINT
+              value: "http://otel-collector.observability.svc.cluster.local:4317"
+            - name: OTEL_EXPORTER_OTLP_PROTOCOL
+              value: "grpc"
+            - name: OTEL_SERVICE_NAME
+              value: "semantic-cache-proxy"
+
+            - name: PYTHONUNBUFFERED
+              value: "1"
+          ports:
+            - name: http
+              containerPort: 8080
+              protocol: TCP
+          resources:
+            requests:
+              cpu: "300m"
+              memory: 600Mi    # embedding model is ~80MB resident + torch overhead
+            limits:
+              cpu: "1500m"
+              memory: 1.5Gi
+          # Embedding model load takes ~5s; allow some headroom
+          startupProbe:
+            httpGet:
+              path: /health/liveness
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 5
+            failureThreshold: 24    # 5 + 24*5 = ~2 min ceiling
+          readinessProbe:
+            httpGet:
+              path: /health/readiness
+              port: http
+            periodSeconds: 10
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /health/liveness
+              port: http
+            periodSeconds: 30
+            failureThreshold: 5
