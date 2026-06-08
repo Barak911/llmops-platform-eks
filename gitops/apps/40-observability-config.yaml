@@ -1,0 +1,37 @@
+# Wave 4 — observability config: the LLM Grafana dashboard, the vLLM + LiteLLM
+# ServiceMonitors, and the OTel Collector. ServiceMonitors need the Prometheus
+# Operator CRDs from wave 3. Helm values files and the namespace manifest are
+# excluded (the chart is its own Application; namespaces are owned at wave 0).
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: observability-config
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "4"
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: default
+  source:
+    repoURL: git@github.com:Barak911/llmops-platform-eks.git
+    targetRevision: main
+    path: k8s/observability
+    directory:
+      recurse: false
+      exclude: "{00-namespace.yaml,10-prometheus-stack-values.yaml,60-langfuse-values.yaml}"
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: observability
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    retry:
+      limit: 5
+      backoff:
+        duration: 10s
+        factor: 2
+        maxDuration: 3m
+    syncOptions:
+      - ServerSideApply=true

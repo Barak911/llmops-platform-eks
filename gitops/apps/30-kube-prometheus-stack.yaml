@@ -1,0 +1,43 @@
+# Wave 3 — kube-prometheus-stack (Prometheus, Grafana, Operator, CRDs).
+# Multi-source Application: the Helm chart comes from the prometheus-community
+# repo, the values file from this git repo (the $values ref). The Operator's
+# CRDs (ServiceMonitor, etc.) must exist before wave 4 applies ServiceMonitors.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: kube-prometheus-stack
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "3"
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: default
+  sources:
+    - repoURL: https://prometheus-community.github.io/helm-charts
+      chart: kube-prometheus-stack
+      targetRevision: 65.5.0
+      helm:
+        valueFiles:
+          - $values/k8s/observability/10-prometheus-stack-values.yaml
+    - repoURL: git@github.com:Barak911/llmops-platform-eks.git
+      targetRevision: main
+      ref: values
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: observability
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    retry:
+      limit: 5
+      backoff:
+        duration: 10s
+        factor: 2
+        maxDuration: 3m
+    syncOptions:
+      # ServerSideApply avoids the client-side "metadata.annotations too long"
+      # failure that kube-prometheus-stack's enormous CRDs trigger.
+      - ServerSideApply=true
+      - CreateNamespace=false

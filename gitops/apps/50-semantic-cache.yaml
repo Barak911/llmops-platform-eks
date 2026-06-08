@@ -1,0 +1,36 @@
+# Wave 2 — semantic-cache proxy + its Redis Stack backend. Sits in front of the
+# LiteLLM gateway (wave 2) in the `llm` namespace (wave 0). The proxy image is
+# built and pushed by .github/workflows/build-proxy.yml.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: semantic-cache
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "2"
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: default
+  source:
+    repoURL: git@github.com:Barak911/llmops-platform-eks.git
+    targetRevision: main
+    path: k8s/semantic-cache
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: llm
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    retry:
+      limit: 5
+      backoff:
+        duration: 10s
+        factor: 2
+        maxDuration: 3m
+    syncOptions:
+      - ServerSideApply=true
+      # The ServiceMonitor references the Prometheus Operator CRD that wave 3
+      # installs; don't fail the wave-2 sync on its absence.
+      - SkipDryRunOnMissingResource=true

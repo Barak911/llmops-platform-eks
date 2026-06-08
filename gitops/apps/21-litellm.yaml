@@ -1,0 +1,33 @@
+# Wave 2 — LiteLLM gateway. Needs litellm-provider-keys (wave 1). This is what
+# keeps the platform serving when the local GPU is unavailable: it fails over to
+# Anthropic / OpenRouter transparently.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: litellm
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "2"
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: default
+  source:
+    repoURL: git@github.com:Barak911/llmops-platform-eks.git
+    targetRevision: main
+    path: k8s/litellm
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: llm
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    retry:
+      limit: 5
+      backoff:
+        duration: 10s
+        factor: 2
+        maxDuration: 3m
+    syncOptions:
+      - ServerSideApply=true

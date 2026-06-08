@@ -1,0 +1,33 @@
+# Wave 1 — ESO ClusterSecretStore + ExternalSecrets. The ESO *controller* is
+# installed by Terraform (helm_release.external_secrets); this app applies the
+# CRs that tell it which AWS Secrets Manager entries to materialize into the
+# `llm` namespace. Must run before vLLM/LiteLLM (wave 2), which need those secrets.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: eso-config
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: default
+  source:
+    repoURL: git@github.com:Barak911/llmops-platform-eks.git
+    targetRevision: main
+    path: k8s/eso
+  destination:
+    server: https://kubernetes.default.svc
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    retry:
+      limit: 5
+      backoff:
+        duration: 10s
+        factor: 2
+        maxDuration: 3m
+    syncOptions:
+      - ServerSideApply=true
