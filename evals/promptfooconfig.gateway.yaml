@@ -1,0 +1,43 @@
+# Full-stack eval config — routes every assertion through the deployed LiteLLM
+# gateway (and therefore vLLM, with the hosted-provider fallback behind it)
+# instead of Anthropic's hosted API. This is the gate for "did a change to vLLM,
+# LiteLLM, or the fallback chain break behavior?" — the thing the default
+# promptfooconfig.yaml (Anthropic-only, a provider-drift gate) cannot catch.
+#
+# Run against a live cluster:
+#   kubectl port-forward -n llm svc/litellm 4000:4000 &
+#   PROMPTFOO_PROVIDER_URL=http://localhost:4000 \
+#     npx promptfoo@0.121.15 eval -c promptfooconfig.gateway.yaml
+
+description: |
+  Same suite as promptfooconfig.yaml, exercising the served model through the
+  LiteLLM gateway end to end.
+
+providers:
+  - id: openai:chat:chat-default # LiteLLM's virtual model name
+    label: litellm-gateway
+    config:
+      apiBaseUrl: "{{ env.PROMPTFOO_PROVIDER_URL }}/v1"
+      apiKey: sandbox # LiteLLM sandbox has no master key
+      temperature: 0
+      max_tokens: 500
+
+prompts:
+  - file://prompts/helpful-assistant.txt
+
+tests:
+  - file://tests/factual-recall.yaml
+  - file://tests/json-output.yaml
+  - file://tests/refusal-behavior.yaml
+  - file://tests/format-adherence.yaml
+  - file://tests/llm-as-judge.yaml
+
+defaultTest:
+  options:
+    cache: false
+    # Grade with Anthropic, not the model under test — a judge should be at
+    # least as strong as the target, and self-grading biases the verdict.
+    provider: anthropic:messages:claude-sonnet-4-6
+
+sharing: false
+outputPath: ./output/eval-results.json

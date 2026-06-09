@@ -1,0 +1,54 @@
+# Promptfoo evaluation config.
+#
+# Runs locally:
+#   cd evals && npx promptfoo@latest eval
+# Runs in CI (.github/workflows/evals.yml) on every pull request to main.
+#
+# Provider strategy:
+# - This config (CI default): Anthropic Claude Haiku via direct API. No infra
+#   required; cheap (~$0.01/full run), deterministic at temperature=0. It's a
+#   *provider-drift* gate — it catches a hosted model regressing on behavior.
+# - Full-stack: promptfooconfig.gateway.yaml routes the same suite through the
+#   deployed LiteLLM gateway (→ vLLM), to catch a change in vLLM/LiteLLM/the
+#   fallback chain. Run it against a live cluster — see that file's header.
+
+description: |
+  Quality gate for the LLMOps platform. Every PR runs ~15 assertions
+  covering factual recall, JSON structure, refusal behavior, format
+  adherence, and free-form quality (LLM-as-judge). Merge is blocked
+  unless ≥90% of test cases pass.
+
+providers:
+  # Primary: Anthropic Haiku. The eval target in CI.
+  - id: anthropic:messages:claude-haiku-4-5-20251001
+    label: claude-haiku-4-5
+    config:
+      temperature: 0  # determinism for assertion-based testing
+      max_tokens: 500
+
+# Single general-purpose system prompt for every test. JSON tests instruct the
+# model to emit JSON in their own user message; output is normalized per-test.
+prompts:
+  - file://prompts/helpful-assistant.txt
+
+tests:
+  - file://tests/factual-recall.yaml
+  - file://tests/json-output.yaml
+  - file://tests/refusal-behavior.yaml
+  - file://tests/format-adherence.yaml
+  - file://tests/llm-as-judge.yaml
+
+defaultTest:
+  options:
+    # Output cache off in CI so we don't read stale completions from a prior run.
+    cache: false
+    # llm-rubric judging uses a STRONGER model than the one under test
+    # (self-grading biases the verdict), via Anthropic — the only provider
+    # with a key in CI (promptfoo's default grader is OpenAI).
+    provider: anthropic:messages:claude-sonnet-4-6
+
+# The 90% pass-rate gate is enforced in CI (.github/workflows/evals.yml): the
+# workflow parses this output and fails the build if the pass rate drops below
+# 90% — tolerating one flaky case without being a free-for-all.
+sharing: false
+outputPath: ./output/eval-results.json

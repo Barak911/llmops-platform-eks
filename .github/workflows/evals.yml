@@ -1,0 +1,133 @@
+name: LLM Evaluations
+
+# Quality gate for the LLMOps platform.
+#
+# Triggers:
+#   - Every pull request to main — the merge-blocker
+#   - Manual workflow_dispatch — ad-hoc runs
+#   - Weekly cron (Mondays 09:00 UTC) — catches model drift over time
+#     (Anthropic ships model updates we never see)
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      # Only run when something that could affect LLM behavior changes.
+      # Saves CI time on docs-only PRs.
+      - 'evals/**'
+      - 'services/**'
+      - 'k8s/litellm/**'
+      - '.github/workflows/evals.yml'
+  workflow_dispatch: {}
+  schedule:
+    - cron: '0 9 * * 1'   # weekly drift check
+
+jobs:
+  evals:
+    name: Promptfoo evaluation
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write   # for the PR comment
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Cache promptfoo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.npm
+            ~/.promptfoo
+          key: promptfoo-${{ runner.os }}-${{ hashFiles('evals/**') }}
+
+      - name: Run evaluations
+        working-directory: evals
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          # When this var is set (e.g., manual dispatch with the cluster up),
+          # the eval routes through our LiteLLM gateway instead.
+          PROMPTFOO_PROVIDER_URL: ${{ vars.PROMPTFOO_PROVIDER_URL }}
+        run: |
+          mkdir -p output
+          # promptfoo is pinned (not @latest) — its CLI changes between releases.
+          # Don't fail here on a single assertion miss; the 90% gate below decides.
+          # Both json + html are written directly.
+          npx --yes promptfoo@0.121.15 eval \
+            --no-progress-bar \
+            --output ./output/eval-results.json \
+            --output ./output/eval-results.html \
+            --max-concurrency 4 || true
+
+      - name: Enforce 90% pass-rate gate
+        working-directory: evals
+        run: |
+          node -e '
+            const fs = require("fs");
+            const p = "./output/eval-results.json";
+            if (!fs.existsSync(p)) { console.error("No eval output — the run errored before producing results."); process.exit(1); }
+            const r = JSON.parse(fs.readFileSync(p, "utf8"));
+            const s = (r.results && r.results.stats) || r.stats || {};
+            const pass = s.successes || 0, fail = s.failures || 0, err = s.errors || 0;
+            // Errors count against the rate — a test that errored did not pass,
+            // so it can never sneak through the gate by being excluded.
+            const total = pass + fail + err;
+            const rate = total ? (pass / total * 100) : 0;
+            console.log(`Eval pass rate: ${pass}/${total} (${rate.toFixed(1)}%)  [failures: ${fail}, errors: ${err}]`);
+            if (total === 0) { console.error("No test results found."); process.exit(1); }
+            if (rate < 90) { console.error(`Below the 90% quality gate — failing the build.`); process.exit(1); }
+            console.log("Quality gate passed (>= 90%).");
+          '
+
+      - name: Upload artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: eval-results
+          path: |
+            evals/output/eval-results.json
+            evals/output/eval-results.html
+          retention-days: 30
+
+      - name: Comment results on PR
+        if: github.event_name == 'pull_request' && always()
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs');
+            const path = 'evals/output/eval-results.json';
+            if (!fs.existsSync(path)) {
+              core.info('No results file — eval may have failed before completing');
+              return;
+            }
+            const results = JSON.parse(fs.readFileSync(path));
+            const stats = results.results?.stats || {};
+            const pass = stats.successes || 0;
+            const fail = stats.failures || 0;
+            const err = stats.errors || 0;
+            // Same math as the gate step: errors count against the rate.
+            const total = pass + fail + err;
+            const rate = total > 0 ? (pass / total * 100).toFixed(1) : '0.0';
+            const emoji = fail === 0 ? '✅' : '❌';
+
+            const body = [
+              `## ${emoji} Eval results: ${pass}/${total} passed (${rate}%)`,
+              '',
+              `- **Passing:** ${pass}`,
+              `- **Failing:** ${fail}`,
+              '',
+              `Full report attached as build artifact \`eval-results\`.`,
+            ].join('\n');
+
+            await github.rest.issues.createComment({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: context.issue.number,
+              body
+            });

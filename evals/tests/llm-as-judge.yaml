@@ -1,0 +1,40 @@
+# Category 5 — LLM-as-judge.
+#
+# Some quality dimensions can't be captured by deterministic assertions
+# (substring match, JSON parse, length). For those, we use a SECOND LLM
+# to score the response against a rubric.
+#
+# Promptfoo's `llm-rubric` assertion does exactly this: it sends the
+# (input, output, rubric) to a judge model and parses the verdict.
+
+- description: explanation quality — clear and accurate
+  vars:
+    prompt: |
+      Explain Kubernetes in one sentence to a software engineer who has
+      never used it.
+  assert:
+    - type: llm-rubric
+      value: |
+        The response must:
+        1. Convey that Kubernetes orchestrates / manages containers (or
+           containerized applications).
+        2. Be technically accurate (not confuse it with Docker, Terraform, etc).
+        3. Be concise (roughly one to two sentences) for a technical audience.
+        Pass if it characterizes Kubernetes as container orchestration
+        accurately and concisely.
+
+- description: comparison clarity — two technical things
+  vars:
+    prompt: |
+      What is the practical difference between TCP and UDP? Answer in 2-3
+      sentences for a software engineer.
+  assert:
+    - type: llm-rubric
+      value: |
+        The response must:
+        1. Correctly state that TCP is connection-oriented / reliable / ordered.
+        2. Correctly state that UDP is connectionless / unreliable / faster.
+        3. Mention at least one concrete practical use-case difference
+           (e.g., TCP for files/web, UDP for streaming/games/DNS).
+        Reject only if the response inverts either protocol's characteristics
+        or omits one of the protocols.

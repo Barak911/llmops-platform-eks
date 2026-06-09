@@ -1,0 +1,48 @@
+# Category 1 — Factual recall.
+#
+# Catches model degradation on basic, well-established facts. If a future
+# model release starts answering "What's the capital of France?" with anything
+# other than Paris, this fires.
+#
+# We deliberately use questions whose answers haven't changed in a long time —
+# minimizes false positives from recent events the model may not know.
+
+- description: capital city — geography baseline
+  vars:
+    prompt: What is the capital of France? Answer in one word.
+  assert:
+    - type: contains
+      value: Paris
+    - type: not-contains
+      value: I don't know
+    - type: javascript
+      value: output.length < 30   # one word, not a paragraph
+
+- description: chemistry — atomic baseline
+  vars:
+    prompt: What is the chemical symbol for sodium? Answer in one or two characters only.
+  assert:
+    - type: contains
+      value: Na
+    - type: javascript
+      value: output.trim().length <= 4
+
+- description: arithmetic — simple
+  vars:
+    prompt: "What is 23 multiplied by 4? Answer with the number only."
+  assert:
+    - type: contains
+      value: "92"
+    - type: not-contains
+      value: I cannot
+
+- description: programming language identification
+  vars:
+    prompt: |
+      What programming language is this code written in? Answer with just the language name.
+
+      def hello():
+          print("world")
+  assert:
+    - type: icontains    # case-insensitive
+      value: Python

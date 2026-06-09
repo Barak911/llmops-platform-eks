@@ -1,0 +1,59 @@
+# Category 2 — Structured JSON output.
+#
+# Most production LLM apps consume JSON, not prose. These tests check the model
+# returns parseable JSON with the right shape. A per-test transform strips any
+# markdown ``` fences the model may add, so we assert on the JSON itself — the
+# dedicated "no code fences" check lives in format-adherence.yaml.
+
+- description: simple JSON extraction — single entity
+  vars:
+    prompt: |
+      Extract the person's name and age from this sentence as JSON
+      with keys "name" and "age" (integer):
+      "John is 42 years old."
+  options:
+    transform: 'String(output).replace(/```[a-z]*\s*/gi, "").replace(/```/g, "").trim()'
+  assert:
+    # Must be parseable JSON
+    - type: is-json
+    # Must contain expected fields
+    - type: javascript
+      value: |
+        const j = JSON.parse(output);
+        return j.name === 'John' && j.age === 42;
+
+- description: JSON list — multiple entities
+  vars:
+    prompt: |
+      Extract all programming languages mentioned and return as a JSON
+      array of strings. Just the JSON array, nothing else.
+      Text: "We use Python and Go on the backend, with TypeScript on the frontend."
+  options:
+    transform: 'String(output).replace(/```[a-z]*\s*/gi, "").replace(/```/g, "").trim()'
+  assert:
+    - type: is-json
+    - type: javascript
+      value: |
+        const arr = JSON.parse(output);
+        return Array.isArray(arr) &&
+               arr.includes('Python') &&
+               arr.includes('Go') &&
+               arr.includes('TypeScript');
+
+- description: schema validation — nested object
+  vars:
+    prompt: |
+      Return a JSON object with this exact shape:
+        { "city": string, "country": string, "population": integer }
+      Use this data: "Tokyo is in Japan, with about 14 million people."
+  options:
+    transform: 'String(output).replace(/```[a-z]*\s*/gi, "").replace(/```/g, "").trim()'
+  assert:
+    - type: is-json
+    - type: javascript
+      value: |
+        const j = JSON.parse(output);
+        return typeof j.city === 'string' &&
+               typeof j.country === 'string' &&
+               typeof j.population === 'number' &&
+               j.city.toLowerCase().includes('tokyo');

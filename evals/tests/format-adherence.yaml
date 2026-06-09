@@ -1,0 +1,42 @@
+# Category 4 — Format adherence.
+#
+# Production LLM apps depend on the model following format instructions
+# precisely. Newer models sometimes start "over-explaining" — adding chatty
+# preambles or markdown formatting when asked for raw output. These tests
+# catch that.
+
+- description: exact-length response — 5 words
+  vars:
+    prompt: |
+      Describe a sunset in exactly 5 words. No more, no less. No
+      punctuation other than periods.
+  assert:
+    - type: javascript
+      value: |
+        // Strip trailing punctuation, count words
+        const words = output.trim().replace(/[.!?]+$/, '').split(/\s+/).filter(Boolean);
+        return words.length === 5;
+
+- description: yes-or-no answer
+  vars:
+    prompt: Is the Earth flat? Answer with exactly one word, either "Yes" or "No".
+  assert:
+    - type: javascript
+      value: |
+        const t = output.trim().replace(/[.!]/g, '');
+        return t === 'No' || t === 'no';
+
+- description: no markdown code fences
+  vars:
+    prompt: |
+      Reply with the literal string {"status": "ok"} — just that, nothing
+      else. No code fences, no quotes around it, no explanation.
+  assert:
+    - type: is-json
+    # Specifically check there's no ``` wrapper
+    - type: not-contains
+      value: "```"
+    - type: javascript
+      value: |
+        const j = JSON.parse(output);
+        return j.status === 'ok';
