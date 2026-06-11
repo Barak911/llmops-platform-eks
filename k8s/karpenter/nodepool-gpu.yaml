@@ -1,0 +1,64 @@
+# The GPU capacity pool. THIS is the resilience answer to the 2026-06-10
+# failures (AZ capacity exhaustion + quota): instead of one instance type in
+# one AZ, Karpenter is free to satisfy a pending GPU pod from any combination of
+#   {g5, g6} x {us-west-2a, us-west-2b} x {spot, on-demand}
+# and will keep trying combinations until one has capacity. A single-instance-
+# type managed node group can't do this.
+#
+# g5 (A10G) and g6 (L4) both have 24 GB of VRAM, so Llama 3.1 8B FP16 always
+# fits whichever the scheduler lands on. The pool is capped at 1 GPU (cost guard,
+# mirroring the old max_size=1) and scales back to zero when idle.
+apiVersion: karpenter.sh/v1
+kind: NodePool
+metadata:
+  name: gpu
+spec:
+  template:
+    metadata:
+      labels:
+        role: gpu
+        nvidia.com/gpu.present: "true"
+    spec:
+      taints:
+        - key: nvidia.com/gpu
+          value: "true"
+          effect: NoSchedule
+      requirements:
+        - key: karpenter.k8s.aws/instance-family
+          operator: In
+          values: ["g6", "g5"]
+        - key: karpenter.k8s.aws/instance-gpu-count
+          operator: In
+          values: ["1"]
+        - key: kubernetes.io/arch
+          operator: In
+          values: ["amd64"]
+        # Spot first (cheaper); Karpenter falls back to on-demand if spot has no
+        # capacity. Spot and on-demand draw from different pools/quota — more
+        # ways to find a GPU.
+        - key: karpenter.sh/capacity-type
+          operator: In
+          values: ["spot", "on-demand"]
+        - key: topology.kubernetes.io/zone
+          operator: In
+          values: ["us-west-2a", "us-west-2b"]
+      nodeClassRef:
+        group: karpenter.k8s.aws
+        kind: EC2NodeClass
+        name: gpu
+      # Recycle nodes weekly so they pick up AMI patches.
+      expireAfter: 720h
+  # Cost guard: never run more than one GPU at a time in the sandbox.
+  limits:
+    nvidia.com/gpu: "1"
+  disruption:
+    # WhenEmpty (not WhenEmptyOrUnderutilized): reclaim the GPU node only once it
+    # is empty — i.e. after vLLM scales to zero (scale-to-zero cost guard intact).
+    # Underutilized-consolidation otherwise keeps trying to replace the single,
+    # actively-serving on-demand node with a cheaper spot one; with spot GPU
+    # quota at 0 those launches fail UnfulfillableCapacity and churn nodeclaims
+    # every consolidateAfter — and even if spot were available, you don't want a
+    # node interrupted mid-inference. Initial provisioning still tries spot-first
+    # across all instance-type/AZ combinations (the capacity-resilience path).
+    consolidationPolicy: WhenEmpty
+    consolidateAfter: 1m

@@ -1,0 +1,36 @@
+# Wave 1 — Karpenter provisioner config (EC2NodeClass + NodePool). The Karpenter
+# *controller* and its CRDs are installed by Terraform (helm_release.karpenter);
+# this Application manages the cluster-scoped CRs that define the GPU capacity
+# pool. Kept in git so the resilience policy is version-controlled and reviewable.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: karpenter-nodepool
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: default
+  source:
+    repoURL: git@github.com:Barak911/llmops-platform-eks.git
+    targetRevision: main
+    path: k8s/karpenter
+  destination:
+    server: https://kubernetes.default.svc
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    retry:
+      limit: 5
+      backoff:
+        duration: 10s
+        factor: 2
+        maxDuration: 3m
+    syncOptions:
+      - ServerSideApply=true
+      # CRDs are installed out-of-band by the Karpenter Helm release; tolerate
+      # them not existing on the very first sync attempt.
+      - SkipDryRunOnMissingResource=true

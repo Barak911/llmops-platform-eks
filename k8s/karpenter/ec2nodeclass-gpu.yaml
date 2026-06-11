@@ -1,0 +1,29 @@
+# How Karpenter launches GPU nodes: AL2023 EKS-optimized NVIDIA AMI, the node
+# IAM role created in karpenter.tf, subnets + security group discovered by the
+# karpenter.sh/discovery tag, and a 100 GB root volume (GPU/CUDA images are huge
+# — the 20 GB default evicts pods mid-pull).
+apiVersion: karpenter.k8s.aws/v1
+kind: EC2NodeClass
+metadata:
+  name: gpu
+spec:
+  amiFamily: AL2023
+  role: karpenter-llmops-sandbox
+  amiSelectorTerms:
+    # EKS-optimized AL2023 x86_64 NVIDIA AMI for k8s 1.35, owned by the AWS EKS
+    # AMI account. Name-pattern selection so we always get the latest patch.
+    - name: "amazon-eks-node-al2023-x86_64-nvidia-1.35-*"
+      owner: "602401143452"
+  subnetSelectorTerms:
+    - tags:
+        karpenter.sh/discovery: llmops-sandbox
+  securityGroupSelectorTerms:
+    - tags:
+        karpenter.sh/discovery: llmops-sandbox
+  blockDeviceMappings:
+    - deviceName: /dev/xvda
+      ebs:
+        volumeSize: 100Gi
+        volumeType: gp3
+        encrypted: true
+        deleteOnTermination: true
