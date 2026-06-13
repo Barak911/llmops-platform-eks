@@ -2,6 +2,11 @@
 # IAM role created in karpenter.tf, subnets + security group discovered by the
 # karpenter.sh/discovery tag, and a 100 GB root volume (GPU/CUDA images are huge
 # — the 20 GB default evicts pods mid-pull).
+#
+# COUPLING: `role` (karpenter-<cluster_name>) and the karpenter.sh/discovery tag
+# value MUST equal var.cluster_name in infra/variables.tf. Argo can't read
+# Terraform outputs, so this is enforced by scripts/check-gitops-config-coupling.sh
+# in CI rather than templated. Change them together.
 apiVersion: karpenter.k8s.aws/v1
 kind: EC2NodeClass
 metadata:

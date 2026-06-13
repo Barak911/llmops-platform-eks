@@ -1,0 +1,16 @@
+# Trivy IaC scan baseline — accepted, documented risks for this sandbox.
+# Each entry mirrors a tradeoff already stated in the README "What this doesn't
+# cover". The CI gate stays blocking: any NEW HIGH/CRITICAL misconfiguration that
+# is *not* listed here fails the build.
+
+# AWS-0040 — EKS public endpoint access is enabled. Accepted: this is a sandbox
+# reached with kubectl from a workstation. Access is constrained by the required
+# `cluster_endpoint_public_access_cidrs` variable (no open default). Production
+# would use a private endpoint + VPN/bastion.
+AVD-AWS-0040
+
+# AWS-0104 — node security group allows unrestricted egress. Accepted: nodes must
+# reach the internet through the single NAT gateway for HuggingFace model pulls,
+# Anthropic/OpenRouter APIs, and container registries. Production would restrict
+# egress to known CIDRs and add VPC endpoints + an egress proxy.
+AVD-AWS-0104

@@ -37,22 +37,31 @@ jobs:
           terraform init -backend=false -input=false
           terraform validate
 
-      - uses: terraform-linter/setup-tflint@v4
+      - uses: terraform-linters/setup-tflint@v4
         with:
           tflint_version: latest
 
       - name: tflint
         run: |
           tflint --init
-          tflint --recursive
+          tflint   # root module only — don't descend into vendored .terraform/modules
 
-      - name: Trivy IaC policy scan
-        uses: aquasecurity/trivy-action@0.28.0
+      # Install via the maintained setup-trivy action (the older trivy-action's
+      # bundled install.sh breaks on newer trivy releases), then run the scan as a
+      # CLI step we control. Both actions SHA-pinned for supply-chain hygiene.
+      - name: Install Trivy
+        uses: aquasecurity/setup-trivy@3fb12ec12f41e471780db15c232d5dd185dcb514 # v0.2.6
         with:
-          scan-type: config
-          scan-ref: infra
-          severity: HIGH,CRITICAL
-          exit-code: "1"
+          version: v0.71.0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}   # avoid release-download rate limits
+
+      # Scans our own Terraform only; vendored modules under .terraform are the
+      # module maintainers' to fix. .trivyignore baselines documented sandbox risks.
+      - name: Trivy IaC policy scan
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: trivy config . --skip-dirs .terraform --ignorefile .trivyignore --severity HIGH,CRITICAL --exit-code 1
 
   proxy-tests:
     name: semantic-cache-proxy tests
@@ -79,3 +88,13 @@ jobs:
 
       - name: pytest
         run: pytest -v
+
+  gitops-consistency:
+    name: GitOps ↔ Terraform coupling
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # Fails if the static GitOps manifests drift from infra/variables.tf
+      # (cluster name / region appear in both — Argo can't read TF outputs).
+      - name: Check config coupling
+        run: bash scripts/check-gitops-config-coupling.sh

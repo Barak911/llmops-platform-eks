@@ -83,3 +83,18 @@ Secrets that aren't in git. The OTel Collector exports to it *if* it's present, 
 the platform's observability (Prometheus, Grafana, traces in the Collector) stands
 without it. Adding it later is just another Application — that's the point of the
 pattern.
+
+## Configuration coupling (Terraform ↔ manifests)
+
+Argo CD applies raw manifests and cannot read Terraform outputs, so two values —
+the **cluster name** and the **region** — necessarily appear in both `infra/`
+and the static manifests:
+
+| Value | Source of truth | Also hardcoded in |
+|-------|-----------------|-------------------|
+| `cluster_name` | `infra/variables.tf` | `k8s/karpenter/ec2nodeclass-gpu.yaml` (node role + `karpenter.sh/discovery` tag) |
+| `region` | `infra/variables.tf` | `k8s/eso/00-clustersecretstore.yaml`; `k8s/karpenter/nodepool-gpu.yaml` (AZs) |
+
+Rather than template them (kustomize/Helm — a heavier change for two values), the
+coupling is **enforced in CI**: [`scripts/check-gitops-config-coupling.sh`](../scripts/check-gitops-config-coupling.sh)
+fails the build if the manifests drift from `variables.tf`. Change them together.
