@@ -189,9 +189,13 @@ that's the price of detecting the outage rather than assuming it.
 kubectl port-forward -n llm svc/litellm 4000:4000 &
 kubectl port-forward -n observability svc/kube-prometheus-stack-prometheus 9090:9090 &
 
+# The gateway requires the master key on every request (401 without it).
+KEY=$(kubectl get secret -n llm litellm-provider-keys -o jsonpath='{.data.LITELLM_MASTER_KEY}' | base64 -d)
+
 # Step 1 — baseline
 for i in {1..8}; do
   curl -s http://localhost:4000/v1/chat/completions \
+    -H "Authorization: Bearer $KEY" \
     -H 'Content-Type: application/json' \
     -d "{\"model\":\"chat-default\",\"messages\":[{\"role\":\"user\",\"content\":\"prime $i\"}],\"max_tokens\":40}" \
     | jq -r '.model'
@@ -204,6 +208,7 @@ sleep 30
 # Step 3 — same client API, watch the model field change
 for i in {1..5}; do
   curl -s http://localhost:4000/v1/chat/completions \
+    -H "Authorization: Bearer $KEY" \
     -H 'Content-Type: application/json' \
     -d "{\"model\":\"chat-default\",\"messages\":[{\"role\":\"user\",\"content\":\"prime $((i+100))\"}],\"max_tokens\":40}" \
     | jq -r '.model'

@@ -17,6 +17,7 @@ on:
       - 'evals/**'
       - 'services/**'
       - 'k8s/litellm/**'
+      - 'k8s/vllm/**'        # serving-arg/model changes must trigger the eval too
       - '.github/workflows/evals.yml'
   workflow_dispatch: {}
   schedule:

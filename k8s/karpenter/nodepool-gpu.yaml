@@ -5,8 +5,8 @@
 # and will keep trying combinations until one has capacity. A single-instance-
 # type managed node group can't do this.
 #
-# g5 (A10G) and g6 (L4) both have 24 GB of VRAM, so Llama 3.1 8B FP16 always
-# fits whichever the scheduler lands on. The pool is capped at 1 GPU (cost guard,
+# g5 (A10G) and g6 (L4) both have 24 GB of VRAM, so Llama 3.1 8B bf16 (~16 GB of
+# weights) always fits whichever the scheduler lands on. The pool is capped at 1 GPU (cost guard,
 # mirroring the old max_size=1) and scales back to zero when idle.
 apiVersion: karpenter.sh/v1
 kind: NodePool

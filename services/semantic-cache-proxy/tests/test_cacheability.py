@@ -33,6 +33,25 @@ def test_should_bypass(body: dict, expected: bool) -> None:
     assert _should_bypass(body, max_temperature=0.3) is expected
 
 
+def _u(c: str) -> dict:
+    return {"role": "user", "content": c}
+
+
+@pytest.mark.parametrize(
+    "messages,expected",
+    [
+        ([_u("hi")], False),                                          # single turn → cacheable
+        ([{"role": "system", "content": "s"}, _u("hi")], False),      # system + 1 user → cacheable
+        ([_u("a"), _u("b")], True),                                   # 2 user turns → bypass
+        ([_u("a"), {"role": "assistant", "content": "b"}, _u("go")], True),  # history → bypass
+    ],
+)
+def test_should_bypass_multi_turn(messages: list, expected: bool) -> None:
+    """Conversation history must bypass the cache — the key only captures the last
+    user turn, so distinct conversations with the same final turn would collide."""
+    assert _should_bypass({"messages": messages}, max_temperature=0.3) is expected
+
+
 # ---------- A5: hit response regenerates id ----------
 
 def test_hit_response_regenerates_id_and_created() -> None:

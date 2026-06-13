@@ -122,6 +122,11 @@ resource "helm_release" "nvidia_device_plugin" {
   depends_on = [module.eks]
 }
 
+# Cluster Autoscaler is a headroom safety-valve for the FIXED system MNG
+# (min 2 / max 3): it adds the 3rd node only if platform pods can't fit on 2.
+# In practice 2 suffice, so it's usually idle — kept for resilience, not because
+# the system pool actively scales. Karpenter (not CA) owns the GPU pool. If you
+# never want system-pool autoscaling, removing this release + its IAM is safe.
 resource "helm_release" "cluster_autoscaler" {
   name       = "cluster-autoscaler"
   repository = "https://kubernetes.github.io/autoscaler"

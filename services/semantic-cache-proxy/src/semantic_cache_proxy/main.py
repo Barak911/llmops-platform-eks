@@ -183,8 +183,20 @@ def _msg_digest(msg: str) -> str:
 
 
 def _should_bypass(body: dict[str, Any], max_temperature: float) -> bool:
-    """Whether a request is too risky to cache (high-temp sampling or tool-calling)."""
+    """Whether a request is too risky to cache.
+
+    Bypasses: tool-calling, high-temperature sampling, and **multi-turn requests**.
+    The cache key only captures the system prompt + the LAST user message, so two
+    different conversations whose final user turn happens to match would collide
+    and could be served each other's (context-dependent) answer. A wrong cached
+    answer is worse than a miss, so anything with conversation history bypasses.
+    """
     if body.get("tools"):
+        return True
+    messages = body.get("messages", [])
+    user_turns = sum(1 for m in messages if m.get("role") == "user")
+    has_assistant = any(m.get("role") == "assistant" for m in messages)
+    if user_turns > 1 or has_assistant:
         return True
     temperature = body.get("temperature")
     return temperature is not None and float(temperature) > max_temperature

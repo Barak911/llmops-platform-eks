@@ -18,7 +18,10 @@ providers:
     label: litellm-gateway
     config:
       apiBaseUrl: "{{ env.PROMPTFOO_PROVIDER_URL }}/v1"
-      apiKey: sandbox # LiteLLM sandbox has no master key
+      # The gateway requires its master_key as a Bearer token (401 otherwise). Pass it:
+      #   LITELLM_MASTER_KEY=$(kubectl get secret -n llm litellm-provider-keys \
+      #     -o jsonpath='{.data.LITELLM_MASTER_KEY}' | base64 -d)
+      apiKey: "{{ env.LITELLM_MASTER_KEY }}"
       temperature: 0
       max_tokens: 500
 

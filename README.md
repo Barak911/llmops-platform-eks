@@ -23,7 +23,7 @@ production.
 - **Graceful degradation** — when no local GPU is available, the LiteLLM gateway transparently fails over to hosted providers. GPU capacity loss is a *degradation, not an outage*.
 - **Zero static secrets** — every credential (including Argo CD's git deploy key) is sourced from AWS Secrets Manager via External Secrets Operator. Nothing sensitive in git or in the cluster image.
 - **Real observability** — vLLM + LiteLLM metrics in Prometheus/Grafana, OTLP traces to Langfuse, with LLM-native panels (TTFT, tokens/sec, KV-cache, per-provider spend).
-- **Quality gates** — a Promptfoo eval suite blocks PRs on behavioral regression (GitHub Actions).
+- **Quality gates** — a Promptfoo eval suite blocks PRs on behavioral regression against a reference provider; the same suite runs through the gateway → vLLM against a live cluster (GitHub Actions).
 - **Cost discipline** — GPU scales to zero when idle; AWS Budgets alerting; one-command teardown to ~$0.
 
 ---
@@ -106,9 +106,12 @@ combinations until one has capacity. A captured drill
 Karpenter attempting 8+ instance-type/AZ/capacity combinations for a pending pod
 before hitting the only wall it can't route around — the account quota.
 
-> Autoscaler split: the static `t3.medium` **system** pool is a managed node
-> group sized by **Cluster Autoscaler**; **Karpenter** owns only the **GPU** pool,
-> where just-in-time, heterogeneous, spot-aware provisioning actually pays off.
+> Autoscaler split: the `t3.medium` **system** pool is a managed node group
+> (min 2 / max 3) with **Cluster Autoscaler** as a headroom safety-valve — it adds
+> the 3rd node only if platform pods can't schedule on 2, and in practice 2 suffice.
+> **Karpenter** owns the **GPU** pool, where just-in-time, heterogeneous, spot-aware
+> provisioning actually pays off. (Karpenter could manage both; the split keeps the
+> always-on control plane on a boring fixed pool and reserves JIT for the costly GPUs.)
 
 **Graceful degradation (LiteLLM).** A captured failover drill
 ([`docs/failover-drill.md`](docs/failover-drill.md)) scales vLLM to zero and shows

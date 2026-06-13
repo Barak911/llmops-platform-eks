@@ -1,7 +1,11 @@
 # LLM Evaluations — CI Quality Gate
 
-[Promptfoo](https://promptfoo.dev) test suite that runs against the LLM
-serving stack on every pull request and blocks merge on regression.
+[Promptfoo](https://promptfoo.dev) test suite. On every pull request it runs the
+behavioral contract against a **reference provider** (Anthropic) and blocks merge
+on regression — a provider-drift + behavioral-contract gate. The **served-model**
+variant (the same suite *through the LiteLLM gateway → vLLM*) needs a live cluster
+and is run via `workflow_dispatch` / during cluster validation, not on every PR —
+CI has no GPU. See the two configs below.
 
 ## What it tests
 

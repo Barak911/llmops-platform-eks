@@ -34,10 +34,13 @@ Full justification for each pick is in `../../k8s/semantic-cache/README.md`.
 
 Beyond the basic hit/miss flow:
 
-- **Cacheability gate** — requests with `temperature > PROXY_CACHE_MAX_TEMPERATURE`
-  or a `tools` array **bypass** the cache (no lookup, no store; `X-Cache: BYPASS`).
-  Replaying one sampled answer for a near-duplicate creative prompt is wrong, and a
-  cached tool call can be stale for a new request.
+- **Cacheability gate** — requests **bypass** the cache (no lookup, no store;
+  `X-Cache: BYPASS`) when `temperature > PROXY_CACHE_MAX_TEMPERATURE`, a `tools`
+  array is present, or the request carries **conversation history** (more than one
+  user message, or any assistant message). The last is important: the cache key
+  only captures the system prompt + the *last* user message, so two different
+  multi-turn conversations whose final turn matches would otherwise collide and
+  be served each other's answer. Single-shot Q&A is cached; multi-turn is not.
 - **Versioned namespace** — the cache key folds in the model, sampling params,
   the embedding model, and `PROXY_MODEL_VERSION`. Bumping the version (or swapping
   the embedder) busts the cache instead of replaying stale answers until TTL.
