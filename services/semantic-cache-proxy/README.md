@@ -30,6 +30,25 @@ client ──POST /v1/chat/completions──► proxy ──(cache miss)──�
 
 Full justification for each pick is in `../../k8s/semantic-cache/README.md`.
 
+## Request handling (correctness rules)
+
+Beyond the basic hit/miss flow:
+
+- **Cacheability gate** — requests with `temperature > PROXY_CACHE_MAX_TEMPERATURE`
+  or a `tools` array **bypass** the cache (no lookup, no store; `X-Cache: BYPASS`).
+  Replaying one sampled answer for a near-duplicate creative prompt is wrong, and a
+  cached tool call can be stale for a new request.
+- **Versioned namespace** — the cache key folds in the model, sampling params,
+  the embedding model, and `PROXY_MODEL_VERSION`. Bumping the version (or swapping
+  the embedder) busts the cache instead of replaying stale answers until TTL.
+- **Single-flight** — N concurrent identical misses coalesce: the first calls
+  upstream, the rest re-check the cache under a per-key lock and hit it. No
+  stampede of duplicate upstream calls.
+- **Fresh id per hit** — a served hit gets a new `id`/`created`, so downstream
+  consumers that treat the response id as unique don't see collisions.
+- **Upstream auth** — the proxy presents its OWN `PROXY_UPSTREAM_API_KEY` to
+  LiteLLM (which requires a `master_key`); it never forwards client credentials.
+
 ## Local development
 
 ```bash
@@ -69,9 +88,13 @@ for the full list. Key ones:
 | Var | Default | Notes |
 |-----|---------|-------|
 | `PROXY_UPSTREAM_URL` | `http://litellm.llm.svc.cluster.local:4000` | LiteLLM gateway |
+| `PROXY_UPSTREAM_API_KEY` | `""` | Bearer token the proxy presents to LiteLLM (must match its `master_key`). The proxy authenticates with its own key, never the client's. |
 | `PROXY_REDIS_URL` | `redis://localhost:6379` | Must have RediSearch module |
 | `PROXY_SIMILARITY_THRESHOLD` | `0.92` | Cosine similarity needed for a hit |
 | `PROXY_TTL_SECONDS` | `3600` | 0 = never expire |
+| `PROXY_CACHE_MAX_TEMPERATURE` | `0.3` | Requests above this temperature (or with `tools`) bypass the cache entirely |
+| `PROXY_MODEL_VERSION` | `v1` | Bump on a model/embedder change to bust the cache namespace |
+| `PROXY_SINGLE_FLIGHT` | `true` | Coalesce concurrent identical misses into one upstream call |
 | `PROXY_REQUIRE_TENANT_HEADER` | `true` | If false, all unscoped requests use `tenant=default` (sandbox only) |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | `""` | Empty = no OTel export. Set to the in-cluster Collector when deployed. |
 

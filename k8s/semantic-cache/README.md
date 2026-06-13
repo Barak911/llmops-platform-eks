@@ -38,8 +38,9 @@ within the namespace defined by the first two parts.
 
 ```
 k8s/semantic-cache/
-├── 10-redis-stack-values.yaml          # Helm values for Bitnami redis-stack
-├── 20-proxy-deployment.yaml             # 2 replicas, system nodegroup
+├── 10-redis-stack.yaml                  # Redis Stack: Deployment + PVC + Service (not Helm)
+├── 20-proxy-deployment.yaml             # 2 replicas, system nodegroup, topologySpread
+├── 25-proxy-pdb.yaml                    # PodDisruptionBudget (minAvailable 1)
 ├── 30-proxy-service.yaml                # ClusterIP :8080
 ├── 40-proxy-servicemonitor.yaml         # Prometheus scrape config
 ├── 50-grafana-dashboard-cache.yaml      # 8-panel cache dashboard
@@ -68,15 +69,13 @@ docker push ghcr.io/barak911/semantic-cache-proxy:0.1.0
 ## Apply order
 
 ```bash
-# 1. Redis Stack  # uses the gp3 default StorageClass
-helm repo add bitnami https://charts.bitnami.com/bitnami
-helm upgrade --install redis-stack bitnami/redis-stack \
-  --namespace llm \
-  -f 10-redis-stack-values.yaml \
-  --timeout 5m
+# 1. Redis Stack — a plain Deployment + PVC + Service (redis/redis-stack-server),
+#    not a Helm chart. Uses the gp3 default StorageClass for the PVC.
+kubectl apply -f 10-redis-stack.yaml
 
-# 2. Proxy + Service + ServiceMonitor + Dashboard
+# 2. Proxy + PDB + Service + ServiceMonitor + Dashboard
 kubectl apply -f 20-proxy-deployment.yaml
+kubectl apply -f 25-proxy-pdb.yaml
 kubectl apply -f 30-proxy-service.yaml
 kubectl apply -f 40-proxy-servicemonitor.yaml
 kubectl apply -f 50-grafana-dashboard-cache.yaml

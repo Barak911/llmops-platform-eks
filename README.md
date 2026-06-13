@@ -195,6 +195,7 @@ Real captured runs, not hypotheticals:
 
 - [`docs/failover-drill.md`](docs/failover-drill.md) — gateway fails over vLLM → Anthropic, with TTFT/latency/spend numbers
 - [`docs/karpenter-resilience-drill.md`](docs/karpenter-resilience-drill.md) — Karpenter trying every capacity pool against a quota wall
+- [`docs/load-test-drill.md`](docs/load-test-drill.md) — captured k6 run: TTFT p95, aggregate vs per-stream throughput, latency under concurrency
 - [`docs/graphrag-blueprint.md`](docs/graphrag-blueprint.md) — multi-tenant GraphRAG design with trust boundaries
 
 ## What this doesn't cover
@@ -205,22 +206,22 @@ what a production deployment would add:
 
 **Serving & inference**
 - **Streaming end-to-end** — the cache proxy rejects `stream: true`; vLLM and LiteLLM support it, the proxy is the gap.
-- **Quantization & inference optimization** — bf16 on an L4 is memory-bandwidth bound (~16 tok/s single-stream, ~190 tok/s aggregate under batching); FP8/INT4 would roughly double per-stream throughput. No chunked prefill or speculative decoding.
+- **Quantization & inference optimization** — bf16 on an L4 is memory-bandwidth bound (a captured run measured ~15 tok/s single-stream, ~119 tok/s aggregate at 8 concurrent with zero queue depth — see [`docs/load-test-drill.md`](docs/load-test-drill.md)); FP8/INT4 would roughly double per-stream throughput. No chunked prefill or speculative decoding.
 - **Multi-model / multi-replica serving** — one model, one GPU, one vLLM replica; no HPA/KEDA on LLM signals (queue depth, KV-cache pressure), no model registry, no A/B or canary routing, no batch-inference path. Fine-tuning is entirely out of scope.
 
 **Operations & reliability**
 - **On-call & SLOs** — there are PrometheusRules (fallback-rate, TTFT p95, Pending GPU pod, KV-cache, vLLM-down) and Alertmanager is enabled, but alerts route to the default `null` receiver — no real paging integration (PagerDuty/Slack), no SLO error budgets.
 - **Backup/DR for state** — disaster recovery is rebuild-from-git, which restores config but not Prometheus/Langfuse history; no Velero or volume snapshots.
 - **Progressive delivery & upgrades** — no Argo Rollouts/canary, no documented EKS/chart upgrade runbook.
-- **Load-testing methodology** — throughput figures come from informal concurrent load, not a captured k6/genai-perf benchmark.
+- **Load-testing depth** — there's a captured k6 benchmark ([`docs/load-test-drill.md`](docs/load-test-drill.md)), but only one concurrency point; no full throughput-vs-concurrency sweep or latency SLO regression gate.
 
 **Security & tenancy**
 - **Network policy & TLS** — no NetworkPolicies, plain HTTP in-cluster, services reached by port-forward; production needs default-deny, mTLS or per-service certs, and an authenticated Ingress for LiteLLM/Argo/Grafana.
 - **Pod hardening** — workloads run with `securityContext` (non-root where the image supports it, dropped capabilities, seccomp `RuntimeDefault`), but not full `readOnlyRootFilesystem` everywhere, no Pod Security Standards admission, and no image scanning/signing.
-- **AuthN/Z & tenant enforcement** — tenant identity is a client-supplied header in the cache (the GraphRAG blueprint specifies the JWT-derived fix); no LiteLLM master/virtual keys, per-tenant rate limits, or token quotas.
+- **AuthN/Z & tenant enforcement** — LiteLLM requires a `master_key` (the proxy authenticates with it; unauthenticated calls 401), but per-tenant **virtual keys** with budgets/rate-limits/quotas need a Postgres `DATABASE_URL` this sandbox doesn't run. Tenant identity in the cache is still a client-supplied header (the GraphRAG blueprint specifies the JWT-derived fix).
 - **Guardrails in the serving path** — no input/output moderation or PII redaction (prompts can reach OTel span attributes).
 
 **Platform breadth**
 - **Single environment, single region** — no dev/staging/prod separation in Terraform or GitOps.
-- **Infra CI** — the eval gate runs in CI; `terraform plan` on PR, policy-as-code, and manifest validation don't yet.
+- **Infra CI** — CI runs the eval gate, `terraform fmt/validate`, `tflint`, a Trivy IaC policy scan, and a Terraform↔manifest consistency check; a real `terraform plan` on PR still needs an OIDC role to assume in AWS (deferred).
 - **Cost observability** — AWS Budgets alerts only; no Kubecost/OpenCost per-workload attribution.

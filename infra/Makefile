@@ -62,7 +62,21 @@ kubeconfig:  ## Write kubeconfig for this cluster
 destroy:  ## Destroy all infrastructure
 	terraform destroy -auto-approve
 
-nuke:  ## Force-evict GPU workloads then destroy
+nuke:  ## GPU-safe teardown: reclaim Karpenter nodes first, destroy, then sweep orphans
+	# Scale the GPU workload to zero, then let Karpenter terminate the GPU node
+	# BEFORE Terraform removes the Karpenter controller. If the controller goes
+	# first, the node is orphaned — a live g6 keeps billing at ~$1/hr until swept.
 	-kubectl scale deployment -n llm vllm --replicas=0
-	sleep 30
+	-kubectl delete nodeclaims --all --wait=true --timeout=180s
 	$(MAKE) destroy
+	# Belt-and-suspenders sweep: any GPU instance Karpenter didn't reclaim, plus
+	# the EBS volumes the CSI driver leaves behind if PVCs outlive it.
+	@echo "Sweeping orphaned GPU instances + available EBS volumes..."
+	-aws --profile $(AWS_PROFILE) --region $(AWS_REGION) ec2 describe-instances \
+		--filters "Name=instance-type,Values=g5.*,g6.*" "Name=instance-state-name,Values=running,pending" \
+		--query 'Reservations[].Instances[].InstanceId' --output text \
+		| tr '\t' '\n' | grep . | xargs -r -I{} aws --profile $(AWS_PROFILE) --region $(AWS_REGION) ec2 terminate-instances --instance-ids {}
+	-aws --profile $(AWS_PROFILE) --region $(AWS_REGION) ec2 describe-volumes \
+		--filters Name=status,Values=available --query 'Volumes[].VolumeId' --output text \
+		| tr '\t' '\n' | grep . | xargs -r -I{} aws --profile $(AWS_PROFILE) --region $(AWS_REGION) ec2 delete-volume --volume-id {}
+	@echo "Teardown + sweep complete."
