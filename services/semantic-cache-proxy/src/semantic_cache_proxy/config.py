@@ -61,11 +61,40 @@ class Settings(BaseSettings):
         default=3600,
         description="TTL on each cached entry. 0 = no expiry.",
     )
+    cache_max_temperature: float = Field(
+        default=0.3,
+        ge=0.0,
+        description=(
+            "Requests with temperature above this bypass the cache entirely "
+            "(no lookup, no store). Replaying one sampled answer for a near-"
+            "duplicate creative prompt is wrong; deterministic-ish requests "
+            "(temp <= this) are safe to cache. tool-bearing requests always bypass."
+        ),
+    )
+    model_version: str = Field(
+        default="v1",
+        description=(
+            "Opaque version tag folded into the cache-key namespace alongside the "
+            "embedding model. Bump it when the served model's weights change under a "
+            "stable name (or the embedder changes) so old entries stop matching "
+            "instead of replaying stale answers until TTL."
+        ),
+    )
+    single_flight: bool = Field(
+        default=True,
+        description=(
+            "Coalesce concurrent identical cache misses: only the first computes "
+            "and stores; the rest await it and re-check the cache. Prevents a "
+            "stampede of N identical prompts all hitting the upstream at once."
+        ),
+    )
     require_tenant_header: bool = Field(
         default=True,
         description=(
-            "If True, requests without X-Tenant-Id are rejected with 400. "
-            "This is the security contract — never allow unscoped cache lookups."
+            "If True, requests without X-Tenant-Id are rejected with 400 (the safe "
+            "default). If False, unscoped requests share a single `default` tenant "
+            "namespace — convenient for local dev, but every caller then reads and "
+            "writes the same cache, so only disable it in trusted single-tenant use."
         ),
     )
 

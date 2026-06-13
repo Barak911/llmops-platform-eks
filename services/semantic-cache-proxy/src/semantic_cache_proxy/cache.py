@@ -35,6 +35,8 @@ from redis.commands.search.field import TagField, TextField, VectorField
 from redis.commands.search.index_definition import IndexDefinition, IndexType
 from redis.commands.search.query import Query
 
+from .metrics import cache_similarity
+
 logger = logging.getLogger(__name__)
 
 
@@ -139,6 +141,12 @@ class SemanticCache:
         top = res.docs[0]
         distance = float(top.dist)
         similarity = 1.0 - distance
+
+        # Observe the best-match similarity on EVERY lookup that found a
+        # candidate — hits AND near-misses. The near-miss distribution is the
+        # signal you tune the threshold on ("my hits cluster at 0.95, I could
+        # loosen to 0.90"); observing only hits hides exactly that.
+        cache_similarity.observe(similarity)
 
         if distance > self._max_distance:
             return None  # closest match still too far

@@ -18,28 +18,31 @@ custom header (e.g., via `default_headers` in the SDK config).
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import logging
 import re
+import time
+import uuid
+from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from typing import Any, AsyncIterator
+from typing import Any
 
 import redis.asyncio as redis
 from fastapi import FastAPI, Header, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
 from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 
-from .cache import SemanticCache
+from .cache import CacheHit, SemanticCache
 from .config import settings
 from .embeddings import Embedder
-from .keys import parts_from_chat_request
+from .keys import CacheKeyParts, parts_from_chat_request
 from .metrics import (
-    cache_phase_latency,
     cache_requests,
-    cache_similarity,
     cache_tokens_saved,
     cache_upstream_calls,
     time_phase,
 )
+from .single_flight import SingleFlight
 from .upstream import UpstreamClient
 
 logger = logging.getLogger(__name__)
@@ -77,6 +80,13 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     await app.state.cache.ensure_index()
 
     app.state.upstream = UpstreamClient(settings.upstream_url, settings.upstream_timeout_seconds)
+    app.state.single_flight = SingleFlight()
+
+    if not settings.require_tenant_header:
+        logger.warning(
+            "require_tenant_header=False — unscoped requests share one 'default' "
+            "tenant cache. Safe only for trusted single-tenant use."
+        )
 
     logger.info("startup complete")
     yield
@@ -136,7 +146,7 @@ async def readiness(request: Request) -> dict[str, str]:
     # is intentionally NOT checked here (LiteLLM being down doesn't make us
     # unready — we can still serve from cache).
     try:
-        await request.app.state.cache._r.ping()  # noqa: SLF001
+        await request.app.state.cache._r.ping()
     except Exception as e:
         raise HTTPException(status_code=503, detail=f"redis unreachable: {e}") from e
     return {"status": "ready"}
@@ -157,6 +167,80 @@ async def list_models(request: Request) -> dict[str, Any]:
 
 
 # ---------- The interesting endpoint ----------
+
+
+def _msg_digest(msg: str) -> str:
+    """Stable short digest of the user message, for the single-flight key."""
+    return hashlib.sha256(msg.encode("utf-8")).hexdigest()[:16]
+
+
+def _should_bypass(body: dict[str, Any], max_temperature: float) -> bool:
+    """Whether a request is too risky to cache (high-temp sampling or tool-calling)."""
+    if body.get("tools"):
+        return True
+    temperature = body.get("temperature")
+    return temperature is not None and float(temperature) > max_temperature
+
+
+def _hit_response(
+    hit: CacheHit, *, tenant_present: str, parts: CacheKeyParts, coalesced: bool = False
+) -> JSONResponse:
+    """Build (and meter) the response for a cache hit."""
+    cache_requests.labels(result="hit", tenant_present=tenant_present).inc()
+    saved = hit.response_body.get("usage", {}).get("completion_tokens", 0)
+    cache_tokens_saved.labels(model=hit.response_body.get("model", "unknown")).inc(saved)
+    # Fresh id/created per served hit: downstream consumers that treat the
+    # response `id` as unique (logging, idempotency, trace correlation) must not
+    # collide just because two requests hit the same cached entry. (lookup()
+    # returns a freshly-decoded dict each time, so this mutation is local.)
+    body = dict(hit.response_body)
+    body["id"] = f"chatcmpl-{uuid.uuid4().hex}"
+    body["created"] = int(time.time())
+    logger.info(
+        "HIT%s tenant=%s sim=%.3f saved_tokens=%d",
+        " (coalesced)" if coalesced else "",
+        parts.tenant_id, hit.similarity, saved,
+    )
+    return JSONResponse(content=body, headers={"X-Cache": "HIT"})
+
+
+async def _forward_to_upstream(request: Request, body: dict[str, Any]) -> dict[str, Any]:
+    """Forward to LiteLLM and return its response body (502 on upstream error).
+
+    Strips X-Tenant-Id — it's proxy-internal and shouldn't bleed upstream.
+    """
+    forward_headers = {
+        "content-type": "application/json",
+        "authorization": request.headers.get("authorization", ""),
+    }
+    forward_headers = {k: v for k, v in forward_headers.items() if v}
+    with time_phase("upstream"):
+        try:
+            response_body = await request.app.state.upstream.chat_completions(
+                body, forward_headers=forward_headers
+            )
+        except Exception as e:
+            cache_upstream_calls.labels(result="error").inc()
+            raise HTTPException(status_code=502, detail=f"upstream error: {e}") from e
+    cache_upstream_calls.labels(result="success").inc()
+    return response_body
+
+
+async def _store_quietly(
+    request: Request, parts: CacheKeyParts, embedding: Any, response_body: dict[str, Any]
+) -> None:
+    """Store a cache entry; a storage failure is non-fatal (we already have the answer)."""
+    try:
+        await request.app.state.cache.store(
+            tenant=parts.tenant_id,
+            sys_hash=parts.system_prompt_hash,
+            user_msg=parts.user_message,
+            embedding=embedding,
+            response_body=response_body,
+        )
+    except Exception as e:
+        logger.warning("failed to store cache entry: %s", e)
+
 
 @app.post("/v1/chat/completions")
 async def chat_completions(
@@ -195,13 +279,28 @@ async def chat_completions(
                 detail="Streaming responses are not supported by this proxy. Set stream=false.",
             )
 
-        # ---- 2. Extract cache-key parts ----
+        # ---- 2. Cacheability gate ----
+        # High-temperature sampling and tool-calling responses are not safely
+        # replayable: returning one sampled answer for a near-duplicate creative
+        # prompt is wrong, and a cached tool call can be stale for a new request.
+        # Such requests bypass the cache entirely (no lookup, no store).
+        if _should_bypass(body, settings.cache_max_temperature):
+            cache_requests.labels(result="bypass", tenant_present=tenant_present).inc()
+            response_body = await _forward_to_upstream(request, body)
+            return JSONResponse(content=response_body, headers={"X-Cache": "BYPASS"})
+
+        # ---- 3. Extract cache-key parts ----
         try:
-            parts = parts_from_chat_request(body, tenant_id=tenant)
+            parts = parts_from_chat_request(
+                body,
+                tenant_id=tenant,
+                embedding_model=settings.embedding_model,
+                model_version=settings.model_version,
+            )
         except ValueError as e:
             raise HTTPException(status_code=400, detail=str(e)) from e
 
-        # ---- 3. Embed ----
+        # ---- 4. Embed ----
         # encode() is synchronous CPU (torch) work — run it in the default
         # thread pool so it doesn't block the event loop for other requests.
         with time_phase("embed"):
@@ -209,61 +308,40 @@ async def chat_completions(
                 None, request.app.state.embedder.encode, parts.user_message
             )
 
-        # ---- 4. Lookup ----
+        # ---- 5. Lookup ----
         with time_phase("redis"):
             hit = await request.app.state.cache.lookup(
                 tenant=parts.tenant_id,
                 sys_hash=parts.system_prompt_hash,
                 embedding=embedding,
             )
-
         if hit:
-            # ---- 5a. HIT ----
-            cache_requests.labels(result="hit", tenant_present=tenant_present).inc()
-            cache_similarity.observe(hit.similarity)
-            saved = hit.response_body.get("usage", {}).get("completion_tokens", 0)
-            cache_tokens_saved.labels(
-                model=hit.response_body.get("model", "unknown")
-            ).inc(saved)
-            logger.info(
-                "HIT tenant=%s sim=%.3f saved_tokens=%d",
-                parts.tenant_id, hit.similarity, saved,
+            return _hit_response(hit, tenant_present=tenant_present, parts=parts)
+
+        # ---- 6. Miss ----
+        # Single-flight: coalesce concurrent identical misses so only the first
+        # calls upstream; the rest re-check the cache under the lock and hit it.
+        if settings.single_flight:
+            flight_key = (
+                f"{parts.tenant_id}:{parts.system_prompt_hash}:{_msg_digest(parts.user_message)}"
             )
-            return JSONResponse(content=hit.response_body, headers={"X-Cache": "HIT"})
-
-        # ---- 5b. MISS ----
-        cache_requests.labels(result="miss", tenant_present=tenant_present).inc()
-
-        # Strip the X-Tenant-Id header from forwarded request — it's
-        # proxy-internal and shouldn't bleed into upstream calls.
-        forward_headers = {
-            "content-type": "application/json",
-            "authorization": request.headers.get("authorization", ""),
-        }
-        forward_headers = {k: v for k, v in forward_headers.items() if v}
-
-        with time_phase("upstream"):
-            try:
-                response_body = await request.app.state.upstream.chat_completions(
-                    body, forward_headers=forward_headers
-                )
-                cache_upstream_calls.labels(result="success").inc()
-            except Exception as e:
-                cache_upstream_calls.labels(result="error").inc()
-                raise HTTPException(status_code=502, detail=f"upstream error: {e}") from e
-
-        # ---- 6. Store ----
-        # Store the FULL response body so future hits return a byte-identical reply.
-        try:
-            await request.app.state.cache.store(
-                tenant=parts.tenant_id,
-                sys_hash=parts.system_prompt_hash,
-                user_msg=parts.user_message,
-                embedding=embedding,
-                response_body=response_body,
-            )
-        except Exception as e:  # noqa: BLE001
-            # Storage failure is non-fatal — return the upstream response anyway.
-            logger.warning("failed to store cache entry: %s", e)
+            async with request.app.state.single_flight(flight_key):
+                with time_phase("redis"):
+                    hit = await request.app.state.cache.lookup(
+                        tenant=parts.tenant_id,
+                        sys_hash=parts.system_prompt_hash,
+                        embedding=embedding,
+                    )
+                if hit:
+                    return _hit_response(
+                        hit, tenant_present=tenant_present, parts=parts, coalesced=True
+                    )
+                cache_requests.labels(result="miss", tenant_present=tenant_present).inc()
+                response_body = await _forward_to_upstream(request, body)
+                await _store_quietly(request, parts, embedding, response_body)
+        else:
+            cache_requests.labels(result="miss", tenant_present=tenant_present).inc()
+            response_body = await _forward_to_upstream(request, body)
+            await _store_quietly(request, parts, embedding, response_body)
 
         return JSONResponse(content=response_body, headers={"X-Cache": "MISS"})

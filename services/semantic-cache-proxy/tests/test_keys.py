@@ -116,3 +116,21 @@ def test_namespace_changes_with_sampling_params() -> None:
     d = parts_from_chat_request({**base, "temperature": 1.0}, tenant_id="t1")
     assert a.system_prompt_hash != b.system_prompt_hash
     assert c.system_prompt_hash != d.system_prompt_hash
+
+
+def test_model_version_busts_namespace() -> None:
+    """Bumping model_version MUST change the namespace — so a model upgrade under a
+    stable name stops replaying stale answers instead of waiting for TTL."""
+    body = {"messages": [{"role": "user", "content": "Hi"}], "model": "m"}
+    v1 = parts_from_chat_request(body, tenant_id="t1", model_version="v1")
+    v2 = parts_from_chat_request(body, tenant_id="t1", model_version="v2")
+    assert v1.system_prompt_hash != v2.system_prompt_hash
+
+
+def test_embedder_change_busts_namespace() -> None:
+    """A different embedding model produces incomparable vectors; the namespace
+    MUST change so old vectors are never matched against the new embedder."""
+    body = {"messages": [{"role": "user", "content": "Hi"}], "model": "m"}
+    a = parts_from_chat_request(body, tenant_id="t1", embedding_model="all-MiniLM-L6-v2")
+    b = parts_from_chat_request(body, tenant_id="t1", embedding_model="bge-small-en")
+    assert a.system_prompt_hash != b.system_prompt_hash

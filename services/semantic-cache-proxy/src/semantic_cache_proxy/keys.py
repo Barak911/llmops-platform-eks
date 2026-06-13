@@ -35,7 +35,13 @@ class CacheKeyParts:
         return f"{self.tenant_id}:{self.system_prompt_hash}"
 
 
-def parts_from_chat_request(body: dict[str, Any], tenant_id: str) -> CacheKeyParts:
+def parts_from_chat_request(
+    body: dict[str, Any],
+    tenant_id: str,
+    *,
+    embedding_model: str = "",
+    model_version: str = "",
+) -> CacheKeyParts:
     """Extract cache-key parts from a chat completion request.
 
     Behavior:
@@ -48,6 +54,10 @@ def parts_from_chat_request(body: dict[str, Any], tenant_id: str) -> CacheKeyPar
     turn would have a unique key and we'd never hit. Treating the system
     prompt as the namespace and the latest user message as the query is the
     pattern most production caches use.
+
+    `embedding_model` and `model_version` are folded into the namespace so that
+    swapping the embedder (vectors become incomparable) or upgrading the served
+    model under a stable name busts the cache instead of replaying stale answers.
     """
     messages = body.get("messages", [])
     if not messages:
@@ -81,6 +91,8 @@ def parts_from_chat_request(body: dict[str, Any], tenant_id: str) -> CacheKeyPar
         {
             "system": system_prompt,
             "model": body.get("model", ""),
+            "model_version": model_version,
+            "embedding_model": embedding_model,
             "temperature": body.get("temperature"),
             "top_p": body.get("top_p"),
             "max_tokens": body.get("max_tokens"),
