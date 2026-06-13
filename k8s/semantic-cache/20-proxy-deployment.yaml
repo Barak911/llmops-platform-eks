@@ -65,6 +65,13 @@ spec:
               value: "true"
             - name: PROXY_LOG_LEVEL
               value: "info"
+            # Authenticate to LiteLLM with its master_key (same ESO secret), so the
+            # proxy — not arbitrary clients — is what's allowed to reach the gateway.
+            - name: PROXY_UPSTREAM_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: litellm-provider-keys
+                  key: LITELLM_MASTER_KEY
 
             # OTel — point at the in-cluster Collector
             - name: OTEL_EXPORTER_OTLP_ENDPOINT

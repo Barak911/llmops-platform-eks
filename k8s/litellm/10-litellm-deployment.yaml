@@ -31,7 +31,7 @@ spec:
         # checksum ConfigMaps automatically (neither Argo CD nor Flux do) — bump
         # this value when 00-litellm-config.yaml changes, or install Stakater
         # Reloader for it to happen automatically.
-        config-hash: "1"
+        config-hash: "2"
     spec:
       enableServiceLinks: false
       securityContext:
@@ -70,6 +70,14 @@ spec:
                                                # Each worker loads all provider SDKs (~700 MB);
                                                # 2 workers/pod hit the 1Gi limit and OOMKill.
           env:
+            # Gateway auth: clients (incl. the cache proxy) must present this as
+            # `Authorization: Bearer <key>`. ESO-managed, same secret as the
+            # provider keys (one rotation unit).
+            - name: LITELLM_MASTER_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: litellm-provider-keys
+                  key: LITELLM_MASTER_KEY
             - name: ANTHROPIC_API_KEY
               valueFrom:
                 secretKeyRef:

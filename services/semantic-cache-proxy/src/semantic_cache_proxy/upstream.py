@@ -13,10 +13,16 @@ logger = logging.getLogger(__name__)
 class UpstreamClient:
     """Thin async HTTP client to the LiteLLM gateway."""
 
-    def __init__(self, base_url: str, timeout_seconds: float) -> None:
+    def __init__(self, base_url: str, timeout_seconds: float, api_key: str = "") -> None:
+        # Authenticate to LiteLLM with the proxy's OWN key (set as a default
+        # header on every request), not whatever the client sent. If LiteLLM has
+        # a master_key, an unauthenticated call gets 401 — so a compromised pod
+        # can't reach LiteLLM and spend the provider keys.
+        headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
         self._client = httpx.AsyncClient(
             base_url=base_url,
             timeout=httpx.Timeout(timeout_seconds),
+            headers=headers,
         )
 
     async def chat_completions(

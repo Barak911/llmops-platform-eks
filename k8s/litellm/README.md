@@ -27,7 +27,11 @@ kubectl apply -f .
 
 ### About the `litellm-provider-keys` Secret
 
-The Deployment references a Secret named `litellm-provider-keys` in the `llm` namespace, containing `ANTHROPIC_API_KEY` and `OPENROUTER_API_KEY`. **You don't create it manually** — it's hydrated by External Secrets Operator from the AWS Secrets Manager entry `llmops/litellm-keys` (stored as a JSON object, ESO flattens its keys). See [`../eso/`](../eso/) for the ExternalSecret CR and the one-time AWS Secrets Manager bootstrap.
+The Deployment references a Secret named `litellm-provider-keys` in the `llm` namespace, containing `ANTHROPIC_API_KEY`, `OPENROUTER_API_KEY`, and `LITELLM_MASTER_KEY`. **You don't create it manually** — it's hydrated by External Secrets Operator from the AWS Secrets Manager entry `llmops/litellm-keys` (stored as a JSON object, ESO flattens its keys). See [`../eso/`](../eso/) for the ExternalSecret CR and the one-time AWS Secrets Manager bootstrap.
+
+### Authentication
+
+`general_settings.master_key` is set (`os.environ/LITELLM_MASTER_KEY`), so **every request must present `Authorization: Bearer <master_key>`** — otherwise LiteLLM returns 401. This is the boundary that stops any pod in the cluster from spending the provider keys directly. The semantic-cache proxy authenticates with the same key (its `PROXY_UPSTREAM_API_KEY`, from the same ESO secret) and does **not** forward client credentials upstream. Per-tenant **virtual keys** (scoped budgets + rate limits) are the next step; they require a Postgres `DATABASE_URL`, which this sandbox doesn't run.
 
 ### What the ConfigMap declares
 
@@ -47,11 +51,15 @@ litellm_settings:
 # Port-forward
 kubectl port-forward -n llm svc/litellm 4000:4000 &
 
+# The gateway requires the master key on every request (401 without it).
+KEY=$(kubectl get secret -n llm litellm-provider-keys -o jsonpath='{.data.LITELLM_MASTER_KEY}' | base64 -d)
+
 # 1. List models (should show chat-default, claude-haiku, openrouter-llama)
-curl -s http://localhost:4000/v1/models | jq
+curl -s http://localhost:4000/v1/models -H "Authorization: Bearer $KEY" | jq
 
 # 2. Send a prompt — should route to vLLM (local)
 curl -s http://localhost:4000/v1/chat/completions \
+  -H "Authorization: Bearer $KEY" \
   -H 'Content-Type: application/json' \
   -d '{
     "model": "chat-default",
@@ -60,6 +68,7 @@ curl -s http://localhost:4000/v1/chat/completions \
 
 # 3. Streaming (Server-Sent Events) end-to-end test
 curl -N http://localhost:4000/v1/chat/completions \
+  -H "Authorization: Bearer $KEY" \
   -H 'Content-Type: application/json' \
   -d '{
     "model": "chat-default",
@@ -78,6 +87,7 @@ kubectl scale deployment vllm -n llm --replicas=0
 
 # Same request to LiteLLM. Should now succeed via Anthropic Claude fallback.
 curl -s http://localhost:4000/v1/chat/completions \
+  -H "Authorization: Bearer $KEY" \
   -H 'Content-Type: application/json' \
   -d '{
     "model": "chat-default",

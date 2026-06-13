@@ -79,8 +79,16 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     )
     await app.state.cache.ensure_index()
 
-    app.state.upstream = UpstreamClient(settings.upstream_url, settings.upstream_timeout_seconds)
+    app.state.upstream = UpstreamClient(
+        settings.upstream_url, settings.upstream_timeout_seconds, settings.upstream_api_key
+    )
     app.state.single_flight = SingleFlight()
+
+    if not settings.upstream_api_key:
+        logger.warning(
+            "PROXY_UPSTREAM_API_KEY is unset — the proxy will call LiteLLM "
+            "without auth. Only valid if LiteLLM has no master_key (local dev)."
+        )
 
     if not settings.require_tenant_header:
         logger.warning(
@@ -207,13 +215,11 @@ def _hit_response(
 async def _forward_to_upstream(request: Request, body: dict[str, Any]) -> dict[str, Any]:
     """Forward to LiteLLM and return its response body (502 on upstream error).
 
-    Strips X-Tenant-Id — it's proxy-internal and shouldn't bleed upstream.
+    The client's Authorization header is deliberately NOT forwarded — the proxy
+    authenticates to LiteLLM with its own configured key (set on the upstream
+    client), so client credentials never reach LiteLLM or the providers behind it.
     """
-    forward_headers = {
-        "content-type": "application/json",
-        "authorization": request.headers.get("authorization", ""),
-    }
-    forward_headers = {k: v for k, v in forward_headers.items() if v}
+    forward_headers = {"content-type": "application/json"}
     with time_phase("upstream"):
         try:
             response_body = await request.app.state.upstream.chat_completions(

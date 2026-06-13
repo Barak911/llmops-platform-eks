@@ -42,10 +42,12 @@ aws --profile default --region us-west-2 secretsmanager create-secret \
   --name llmops/hf-token \
   --secret-string 'hf_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx'
 
-# 2. LiteLLM provider keys (JSON object — ESO will extract individual keys)
+# 2. LiteLLM provider keys + gateway master key (JSON — ESO extracts each key).
+#    LITELLM_MASTER_KEY is the gateway Bearer token (generate: openssl rand -hex 24,
+#    prefixed sk-); the cache proxy authenticates to LiteLLM with it.
 aws --profile default --region us-west-2 secretsmanager create-secret \
   --name llmops/litellm-keys \
-  --secret-string '{"ANTHROPIC_API_KEY":"sk-ant-...","OPENROUTER_API_KEY":"sk-or-..."}'
+  --secret-string "{\"ANTHROPIC_API_KEY\":\"sk-ant-...\",\"OPENROUTER_API_KEY\":\"sk-or-...\",\"LITELLM_MASTER_KEY\":\"sk-$(openssl rand -hex 24)\"}"
 
 # 3. Grafana admin (JSON — admin.existingSecret reads these keys)
 aws --profile default --region us-west-2 secretsmanager create-secret \

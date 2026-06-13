@@ -56,6 +56,11 @@ data:
       timeout: 30                    # per-request timeout in seconds
 
     general_settings:
-      # No master_key — sandbox is internal-only. In production we'd set
-      # `master_key: os.environ/LITELLM_MASTER_KEY` and require it on every request.
+      # Require a Bearer token on every request. Without this, any pod in the
+      # cluster could reach LiteLLM and spend the Anthropic/OpenRouter keys. The
+      # key is ESO-managed (llmops/litellm-keys → LITELLM_MASTER_KEY env), and the
+      # cache proxy authenticates with it (PROXY_UPSTREAM_API_KEY). Per-tenant
+      # virtual keys with budgets/rate-limits are the next step — they need a
+      # Postgres DATABASE_URL, which this sandbox doesn't run.
+      master_key: os.environ/LITELLM_MASTER_KEY
       health_check_interval: 60      # background /health pings to all backends

@@ -25,6 +25,16 @@ class Settings(BaseSettings):
         default=60.0,
         description="HTTP timeout for forwarding misses to LiteLLM.",
     )
+    upstream_api_key: str = Field(
+        default="",
+        description=(
+            "Bearer token the proxy presents to LiteLLM. When LiteLLM has a "
+            "master_key set, this must match it. The proxy authenticates with its "
+            "OWN key rather than forwarding the client's — so a compromised client "
+            "can't reach LiteLLM (and the paid providers) directly. Empty = send no "
+            "auth (only valid when LiteLLM has no master_key, e.g. local dev)."
+        ),
+    )
 
     # --- Embedding model ---
     embedding_model: str = Field(
