@@ -1,0 +1,20 @@
+# Keep at least one cache-proxy replica serving during voluntary disruptions
+# (node drain, upgrade, consolidation). Pairs with topologySpread (replicas on
+# different nodes) so a single node drain evicts at most one at a time.
+#
+# No PDB exists for redis-stack or vLLM: both are single-replica, where a
+# minAvailable:1 PDB would block node drains entirely (the one pod can never be
+# voluntarily evicted). Those are protected by other means (Redis is a cache;
+# vLLM scales to zero and is fronted by LiteLLM failover).
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: semantic-cache-proxy
+  namespace: llm
+  labels:
+    app: semantic-cache-proxy
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app: semantic-cache-proxy

@@ -53,7 +53,7 @@ init:  ## Initialize Terraform with the S3 backend
 plan:  ## Show what Terraform would change
 	terraform plan -out=tf.plan
 
-apply:  ## Apply the saved plan
+apply: plan  ## Plan, then apply — never applies a stale saved tf.plan
 	terraform apply tf.plan
 
 kubeconfig:  ## Write kubeconfig for this cluster

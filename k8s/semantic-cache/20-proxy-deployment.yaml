@@ -34,6 +34,15 @@ spec:
         runAsUser: 1000
         seccompProfile:
           type: RuntimeDefault
+      # Keep the two replicas off the same node (single node drain/failure must
+      # not take out the whole cache tier). Soft so a one-node pool still places both.
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app: semantic-cache-proxy
       containers:
         - name: proxy
           image: ghcr.io/barak911/semantic-cache-proxy:0.1.0
@@ -78,7 +87,10 @@ spec:
             limits:
               cpu: "1500m"
               memory: 1.5Gi
-          # Embedding model load takes ~5s; allow some headroom
+          # The startupProbe gates liveness/readiness: k8s does not run them until
+          # startup succeeds, so the ~5s model load can't trip liveness. timeoutSeconds
+          # is set on every probe (default is 1s) so a momentary stall under load
+          # doesn't read as a failure.
           startupProbe:
             httpGet:
               path: /health/liveness
@@ -86,15 +98,18 @@ spec:
             initialDelaySeconds: 5
             periodSeconds: 5
             failureThreshold: 24    # 5 + 24*5 = ~2 min ceiling
+            timeoutSeconds: 3
           readinessProbe:
             httpGet:
               path: /health/readiness
               port: http
             periodSeconds: 10
             failureThreshold: 3
+            timeoutSeconds: 3
           livenessProbe:
             httpGet:
               path: /health/liveness
               port: http
             periodSeconds: 30
             failureThreshold: 5
+            timeoutSeconds: 3

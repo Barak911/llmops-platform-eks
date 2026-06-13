@@ -40,6 +40,16 @@ spec:
           type: RuntimeDefault
       nodeSelector:
         role: system
+      # Keep the two replicas off the same node, so a single node failure or
+      # drain can't take out the whole gateway. Soft (ScheduleAnyway) so a
+      # one-node system pool can still place both during scale-down events.
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app: litellm
       containers:
         - name: litellm
           securityContext:

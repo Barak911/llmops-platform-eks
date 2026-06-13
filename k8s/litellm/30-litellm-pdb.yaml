@@ -1,0 +1,19 @@
+# Keep at least one LiteLLM replica serving during voluntary disruptions
+# (node drain, cluster upgrade, consolidation). Only applies to *voluntary*
+# evictions — it does not protect against a node hard-crashing, which is what
+# the 2-replica + topologySpread combination is for.
+#
+# minAvailable: 1 (not maxUnavailable) is deliberate: with 2 replicas it means
+# "drain one at a time", and it stays correct if the replica count changes.
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: litellm
+  namespace: llm
+  labels:
+    app: litellm
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app: litellm

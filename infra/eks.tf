@@ -20,17 +20,22 @@ module "eks" {
     "karpenter.sh/discovery" = var.cluster_name
   }
 
+  # Addons pinned to the EKS 1.35 default versions (verified via
+  # `aws eks describe-addon-versions --kubernetes-version 1.35` on 2026-06-13),
+  # not `most_recent = true`. Same pinning discipline as the charts and images:
+  # an addon version is a deliberate, reviewable bump on cluster upgrade, not a
+  # silent change that drifts the cluster on the next apply.
   cluster_addons = {
-    coredns                = { most_recent = true }
-    kube-proxy             = { most_recent = true }
-    vpc-cni                = { most_recent = true }
-    eks-pod-identity-agent = { most_recent = true }
+    coredns                = { addon_version = "v1.13.2-eksbuild.4" }
+    kube-proxy             = { addon_version = "v1.35.3-eksbuild.2" }
+    vpc-cni                = { addon_version = "v1.21.1-eksbuild.1" }
+    eks-pod-identity-agent = { addon_version = "v1.3.10-eksbuild.3" }
 
     # EBS CSI driver — required for dynamic PVC provisioning. EKS >=1.23
     # dropped the in-tree gp2 provisioner; without this addon any PVC
     # would hang in Pending.
     aws-ebs-csi-driver = {
-      most_recent              = true
+      addon_version            = "v1.61.1-eksbuild.1"
       service_account_role_arn = module.ebs_csi_irsa.iam_role_arn
     }
   }
