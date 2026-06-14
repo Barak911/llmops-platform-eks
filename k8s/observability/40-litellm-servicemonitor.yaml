@@ -22,7 +22,15 @@ spec:
     matchLabels:
       app: litellm
   endpoints:
+    # LiteLLM serves metrics at /metrics/ (trailing slash) and requires the
+    # master key once it's set. Authenticate with the ESO-materialized
+    # litellm-metrics-key secret (same namespace as this ServiceMonitor).
     - port: http
-      path: /metrics
+      path: /metrics/
       interval: 15s
       scrapeTimeout: 10s
+      authorization:
+        type: Bearer
+        credentials:
+          name: litellm-metrics-key
+          key: master-key

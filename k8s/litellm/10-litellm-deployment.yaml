@@ -56,11 +56,12 @@ spec:
             allowPrivilegeEscalation: false
             capabilities:
               drop: ["ALL"]
-          # LiteLLM's curated `-stable` channel (not a raw `latest`/`main`): a
-          # deliberate choice for a gateway you want security patches on. The
-          # backend (vLLM) is pinned to an exact version because its serving
-          # behavior must not drift. Production pins a digest + Renovate.
-          image: ghcr.io/berriai/litellm-non_root:main-stable
+          # Pinned by DIGEST, not the mutable `main-stable` tag. A main-stable
+          # update silently moved metrics to /metrics/ and made it require the
+          # master key, which broke Prometheus scraping — exactly the drift that
+          # digest-pinning prevents. Bump deliberately (Renovate-style) after
+          # re-verifying the gateway + the /metrics ServiceMonitor.
+          image: ghcr.io/berriai/litellm-non_root@sha256:cdd3fb9a85814bd71768b311df772407862f88715fae99e02f09a1c71b72da10
           imagePullPolicy: IfNotPresent
           args:
             - "--config=/etc/litellm/config.yaml"
