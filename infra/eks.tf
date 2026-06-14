@@ -26,9 +26,14 @@ module "eks" {
   # an addon version is a deliberate, reviewable bump on cluster upgrade, not a
   # silent change that drifts the cluster on the next apply.
   cluster_addons = {
-    coredns                = { addon_version = "v1.13.2-eksbuild.4" }
-    kube-proxy             = { addon_version = "v1.35.3-eksbuild.2" }
-    vpc-cni                = { addon_version = "v1.21.1-eksbuild.1" }
+    coredns    = { addon_version = "v1.13.2-eksbuild.4" }
+    kube-proxy = { addon_version = "v1.35.3-eksbuild.2" }
+    vpc-cni = {
+      addon_version = "v1.21.1-eksbuild.1"
+      # Turn on the VPC CNI's NetworkPolicy controller — without this, k8s
+      # NetworkPolicies are silently no-ops on EKS. Enforces k8s/networkpolicy/.
+      configuration_values = jsonencode({ enableNetworkPolicy = "true" })
+    }
     eks-pod-identity-agent = { addon_version = "v1.3.10-eksbuild.3" }
 
     # EBS CSI driver — required for dynamic PVC provisioning. EKS >=1.23

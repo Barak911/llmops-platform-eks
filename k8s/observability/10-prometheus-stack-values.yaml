@@ -74,10 +74,30 @@ grafana:
 # Disable for sandbox — no upstream paging configured.
 alertmanager:
   enabled: true
+  # Real routing (not the default `null` receiver): every alert except the
+  # always-firing Watchdog goes to a webhook receiver — the in-cluster
+  # alertmanager-sink (k8s/observability/80-alertmanager-sink.yaml), which logs
+  # the payload. In production this receiver becomes PagerDuty/Slack; the route
+  # shape stays the same.
+  config:
+    route:
+      group_by: ['namespace', 'alertname']
+      group_wait: 30s
+      group_interval: 5m
+      repeat_interval: 4h
+      receiver: 'webhook-sink'
+      routes:
+        - receiver: 'null'
+          matchers:
+            - alertname = "Watchdog"
+    receivers:
+      - name: 'null'
+      - name: 'webhook-sink'
+        webhook_configs:
+          - url: 'http://alertmanager-sink.observability.svc.cluster.local:8080/'
+            send_resolved: true
   alertmanagerSpec:
-    # Sandbox: one small replica, ephemeral storage. The custom LLM alerts live
-    # in 70-prometheus-rules.yaml; with no real receiver wired they route to the
-    # default `null` receiver — enough to prove the alerting path end to end.
+    # Sandbox: one small replica, ephemeral storage.
     replicas: 1
     resources:
       requests: { cpu: 25m, memory: 64Mi }

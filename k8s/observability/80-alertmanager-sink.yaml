@@ -1,0 +1,58 @@
+# Alertmanager webhook sink — the sandbox's "paging target". A tiny HTTP echo
+# that logs every alert payload it receives to stdout, so you can prove an alert
+# actually routed somewhere (`kubectl logs deploy/alertmanager-sink`) instead of
+# disappearing into the `null` receiver. In production this is swapped for a
+# PagerDuty/Slack/Opsgenie receiver; here it makes the alerting path observable
+# end to end without an external dependency.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: alertmanager-sink
+  namespace: observability
+  labels:
+    app: alertmanager-sink
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: alertmanager-sink
+  template:
+    metadata:
+      labels:
+        app: alertmanager-sink
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: sink
+          image: mendhak/http-https-echo:31
+          env:
+            - name: HTTP_PORT
+              value: "8080"
+          ports:
+            - name: http
+              containerPort: 8080
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests: { cpu: 10m, memory: 32Mi }
+            limits: { cpu: 100m, memory: 96Mi }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: alertmanager-sink
+  namespace: observability
+  labels:
+    app: alertmanager-sink
+spec:
+  selector:
+    app: alertmanager-sink
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http

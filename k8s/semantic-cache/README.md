@@ -8,7 +8,7 @@
 > [`services/semantic-cache-proxy/tests/`](../../services/semantic-cache-proxy/tests/test_integration_redis.py).
 
 Custom FastAPI proxy in front of LiteLLM that returns cached responses for
-semantically-similar prompts, scoped per `(tenant_id, system_prompt_hash)` to
+semantically-similar prompts, scoped per `(tenant_id, scope_hash)` to
 prevent cross-tenant data leaks.
 
 Code: [`../../services/semantic-cache-proxy/`](../../services/semantic-cache-proxy/)
@@ -30,7 +30,8 @@ client (X-Tenant-Id: alice) ─►                           ├─► LiteLLM �
                              └───────────────────────────┘
 ```
 
-Cache key: `(tenant_id, sha256(system_prompt)[:16], embed(user_message))`.
+Cache key: `(tenant_id, scope_hash, embed(user_message))`, where `scope_hash` =
+`sha256(system_prompt + model + sampling params + embedding model + model_version)[:16]`.
 Cache hit when cosine similarity ≥ `PROXY_SIMILARITY_THRESHOLD` (default 0.92)
 within the namespace defined by the first two parts.
 

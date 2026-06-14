@@ -26,7 +26,7 @@ client ──POST /v1/chat/completions──► proxy ──(cache miss)──�
 | Proxy vs. LiteLLM built-in | **Custom proxy** | Full control over cache-key shape, observability, multi-tenant scoping |
 | Embedding model | **sentence-transformers/all-MiniLM-L6-v2** (CPU) | Self-contained, ~5ms/embed, no external API |
 | Vector store | **Redis Stack (RediSearch)** | Single component for cache + vector index, fits in RAM at this scale |
-| Cache key | **(tenant_id, sha256(system_prompt), embed(user_msg))** | Per-tenant + per-system-prompt isolation. Prevents cross-tenant leaks AND keeps "legal assistant" and "coding assistant" responses separate within the same tenant. |
+| Cache key | **(tenant_id, scope_hash, embed(user_msg))** where `scope_hash` folds in system prompt + model + sampling params + embedder + model_version | Per-tenant + per-scope isolation. Prevents cross-tenant leaks AND keeps "legal assistant" vs "coding assistant" (and `claude` vs `vllm`, `max_tokens:40` vs `2000`) responses separate. |
 
 Full justification for each pick is in `../../k8s/semantic-cache/README.md`.
 
@@ -45,8 +45,11 @@ Beyond the basic hit/miss flow:
   the embedding model, and `PROXY_MODEL_VERSION`. Bumping the version (or swapping
   the embedder) busts the cache instead of replaying stale answers until TTL.
 - **Single-flight** — N concurrent identical misses coalesce: the first calls
-  upstream, the rest re-check the cache under a per-key lock and hit it. No
-  stampede of duplicate upstream calls.
+  upstream, the rest re-check the cache under a per-key lock and hit it. This is
+  **in-process (per pod)** — with multiple replicas, up to one upstream call *per
+  replica* can still race on the same miss; collapsing the cross-replica stampede
+  too would need a distributed (Redis `SETNX`) lock. The current proxy runs 2
+  replicas for availability, so this is a best-effort guard, not a global one.
 - **Fresh id per hit** — a served hit gets a new `id`/`created`, so downstream
   consumers that treat the response id as unique don't see collisions.
 - **Upstream auth** — the proxy presents its OWN `PROXY_UPSTREAM_API_KEY` to

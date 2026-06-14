@@ -12,8 +12,25 @@ import pytest
 
 from semantic_cache_proxy.cache import CacheHit, SemanticCache
 from semantic_cache_proxy.keys import CacheKeyParts
-from semantic_cache_proxy.main import _hit_response, _should_bypass
+from semantic_cache_proxy.main import _hit_response, _is_cacheable_response, _should_bypass
 from semantic_cache_proxy.metrics import cache_similarity
+
+# ---------- anti-poisoning: don't cache truncated / malformed responses ----------
+
+_USAGE = {"completion_tokens": 5}
+
+
+@pytest.mark.parametrize(
+    "body,cacheable",
+    [
+        ({"choices": [{"finish_reason": "stop"}], "usage": _USAGE}, True),
+        ({"choices": [{"finish_reason": "length"}], "usage": _USAGE}, False),  # truncated
+        ({"choices": [{"finish_reason": "stop"}]}, False),  # no usage
+        ({"usage": _USAGE}, True),  # no choices but has usage
+    ],
+)
+def test_is_cacheable_response(body: dict, cacheable: bool) -> None:
+    assert _is_cacheable_response(body) is cacheable
 
 # ---------- A2: cacheability gate ----------
 
@@ -58,7 +75,7 @@ def test_hit_response_regenerates_id_and_created() -> None:
     cached = {"id": "chatcmpl-ORIGINAL", "created": 1, "model": "m",
               "usage": {"completion_tokens": 5}, "choices": [{"message": {"content": "hi"}}]}
     hit = CacheHit(response_body=cached, similarity=0.97, cached_user_msg="hi")
-    parts = CacheKeyParts(tenant_id="t1", system_prompt_hash="h", user_message="hi")
+    parts = CacheKeyParts(tenant_id="t1", scope_hash="h", user_message="hi")
 
     resp = _hit_response(hit, tenant_present="yes", parts=parts)
     payload = json.loads(resp.body)
@@ -118,7 +135,7 @@ async def test_near_miss_is_observed() -> None:
     )
     before = _hist_count()
     emb = np.array([1, 0, 0, 0], dtype=np.float32)
-    hit = await cache.lookup(tenant="t1", sys_hash="h", embedding=emb)
+    hit = await cache.lookup(tenant="t1", scope_hash="h", embedding=emb)
     assert hit is None                       # below threshold → miss
     assert _hist_count() == before + 1       # ...but observed anyway
 
@@ -129,6 +146,6 @@ async def test_empty_namespace_is_not_observed() -> None:
     client.ft.return_value.search.return_value = _result(None)
     before = _hist_count()
     emb = np.array([1, 0, 0, 0], dtype=np.float32)
-    hit = await cache.lookup(tenant="t1", sys_hash="h", embedding=emb)
+    hit = await cache.lookup(tenant="t1", scope_hash="h", embedding=emb)
     assert hit is None
     assert _hist_count() == before           # unchanged

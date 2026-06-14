@@ -3,9 +3,9 @@
 Request flow for POST /v1/chat/completions:
 
     1. Validate X-Tenant-Id header (or reject with 400 if required).
-    2. Extract cache-key parts: (tenant, system_prompt_hash, user_msg).
+    2. Extract cache-key parts: (tenant, scope_hash, user_msg).
     3. Embed user_msg.
-    4. Lookup in Redis under (tenant, sys_hash) namespace, KNN-1.
+    4. Lookup in Redis under (tenant, scope_hash) namespace, KNN-1.
     5a. HIT (similarity >= threshold) → return cached response, increment
         tokens_saved_total by the response's completion_tokens.
     5b. MISS → forward to LiteLLM, store the response in Redis, return it.
@@ -244,14 +244,34 @@ async def _forward_to_upstream(request: Request, body: dict[str, Any]) -> dict[s
     return response_body
 
 
+def _is_cacheable_response(response_body: dict[str, Any]) -> bool:
+    """Whether an upstream response is safe to cache (anti-poisoning).
+
+    A semantic cache replays a stored entry to *near* requests for the whole TTL,
+    so one bad entry poisons many lookups. Refuse to cache:
+      - truncated completions (`finish_reason == "length"` — the answer is cut off),
+      - responses with no `usage` block (error-ish / unexpected shape).
+    The client still gets the response; we just don't persist it.
+    """
+    choices = response_body.get("choices") or []
+    if any(c.get("finish_reason") == "length" for c in choices):
+        return False
+    return bool(response_body.get("usage"))
+
+
 async def _store_quietly(
     request: Request, parts: CacheKeyParts, embedding: Any, response_body: dict[str, Any]
 ) -> None:
     """Store a cache entry; a storage failure is non-fatal (we already have the answer)."""
+    if not _is_cacheable_response(response_body):
+        logger.info(
+            "not caching response (truncated or missing usage) tenant=%s", parts.tenant_id
+        )
+        return
     try:
         await request.app.state.cache.store(
             tenant=parts.tenant_id,
-            sys_hash=parts.system_prompt_hash,
+            scope_hash=parts.scope_hash,
             user_msg=parts.user_message,
             embedding=embedding,
             response_body=response_body,
@@ -330,7 +350,7 @@ async def chat_completions(
         with time_phase("redis"):
             hit = await request.app.state.cache.lookup(
                 tenant=parts.tenant_id,
-                sys_hash=parts.system_prompt_hash,
+                scope_hash=parts.scope_hash,
                 embedding=embedding,
             )
         if hit:
@@ -341,13 +361,13 @@ async def chat_completions(
         # calls upstream; the rest re-check the cache under the lock and hit it.
         if settings.single_flight:
             flight_key = (
-                f"{parts.tenant_id}:{parts.system_prompt_hash}:{_msg_digest(parts.user_message)}"
+                f"{parts.tenant_id}:{parts.scope_hash}:{_msg_digest(parts.user_message)}"
             )
             async with request.app.state.single_flight(flight_key):
                 with time_phase("redis"):
                     hit = await request.app.state.cache.lookup(
                         tenant=parts.tenant_id,
-                        sys_hash=parts.system_prompt_hash,
+                        scope_hash=parts.scope_hash,
                         embedding=embedding,
                     )
                 if hit:

@@ -15,7 +15,7 @@ def test_extracts_user_and_system_from_simple_chat() -> None:
     parts = parts_from_chat_request(body, tenant_id="alice")
     assert parts.tenant_id == "alice"
     assert parts.user_message == "What is Kubernetes?"
-    assert len(parts.system_prompt_hash) == 16  # 16-hex prefix of sha256
+    assert len(parts.scope_hash) == 16  # 16-hex prefix of sha256
     assert parts.redis_namespace.startswith("alice:")
 
 
@@ -36,7 +36,7 @@ def test_namespace_changes_with_system_prompt() -> None:
     a = parts_from_chat_request(body_a, tenant_id="t1")
     b = parts_from_chat_request(body_b, tenant_id="t1")
 
-    assert a.system_prompt_hash != b.system_prompt_hash
+    assert a.scope_hash != b.scope_hash
     assert a.redis_namespace != b.redis_namespace
 
 
@@ -53,7 +53,7 @@ def test_namespace_isolated_by_tenant() -> None:
     bob = parts_from_chat_request(body, tenant_id="bob")
 
     # Same system prompt hash (deterministic)
-    assert alice.system_prompt_hash == bob.system_prompt_hash
+    assert alice.scope_hash == bob.scope_hash
     # But the full namespace differs because tenant differs
     assert alice.redis_namespace != bob.redis_namespace
 
@@ -80,7 +80,7 @@ def test_assistant_messages_ignored_in_keys() -> None:
 
     # Same user message → same lookup vector (after embed); same namespace
     assert short.user_message == history.user_message
-    assert short.system_prompt_hash == history.system_prompt_hash
+    assert short.scope_hash == history.scope_hash
 
 
 def test_rejects_empty_messages() -> None:
@@ -104,7 +104,7 @@ def test_namespace_changes_with_model() -> None:
     base = {"messages": [{"role": "user", "content": "Hi"}]}
     a = parts_from_chat_request({**base, "model": "chat-default"}, tenant_id="t1")
     b = parts_from_chat_request({**base, "model": "claude-haiku"}, tenant_id="t1")
-    assert a.system_prompt_hash != b.system_prompt_hash
+    assert a.scope_hash != b.scope_hash
 
 
 def test_namespace_changes_with_sampling_params() -> None:
@@ -114,8 +114,8 @@ def test_namespace_changes_with_sampling_params() -> None:
     b = parts_from_chat_request({**base, "max_tokens": 2000}, tenant_id="t1")
     c = parts_from_chat_request({**base, "temperature": 0.0}, tenant_id="t1")
     d = parts_from_chat_request({**base, "temperature": 1.0}, tenant_id="t1")
-    assert a.system_prompt_hash != b.system_prompt_hash
-    assert c.system_prompt_hash != d.system_prompt_hash
+    assert a.scope_hash != b.scope_hash
+    assert c.scope_hash != d.scope_hash
 
 
 def test_model_version_busts_namespace() -> None:
@@ -124,7 +124,7 @@ def test_model_version_busts_namespace() -> None:
     body = {"messages": [{"role": "user", "content": "Hi"}], "model": "m"}
     v1 = parts_from_chat_request(body, tenant_id="t1", model_version="v1")
     v2 = parts_from_chat_request(body, tenant_id="t1", model_version="v2")
-    assert v1.system_prompt_hash != v2.system_prompt_hash
+    assert v1.scope_hash != v2.scope_hash
 
 
 def test_embedder_change_busts_namespace() -> None:
@@ -133,4 +133,4 @@ def test_embedder_change_busts_namespace() -> None:
     body = {"messages": [{"role": "user", "content": "Hi"}], "model": "m"}
     a = parts_from_chat_request(body, tenant_id="t1", embedding_model="all-MiniLM-L6-v2")
     b = parts_from_chat_request(body, tenant_id="t1", embedding_model="bge-small-en")
-    assert a.system_prompt_hash != b.system_prompt_hash
+    assert a.scope_hash != b.scope_hash

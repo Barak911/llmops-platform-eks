@@ -59,7 +59,7 @@ async def test_store_writes_hash_with_ttl(
 
     key = await cache.store(
         tenant="t1",
-        sys_hash="hash1",
+        scope_hash="hash1",
         user_msg="hello",
         embedding=np.array([1, 0, 0, 0], dtype=np.float32),
         response_body=body,
@@ -73,7 +73,7 @@ async def test_store_writes_hash_with_ttl(
     # Verify the stored fields include serialized response + tenant scoping
     mapping = client.hset.await_args.kwargs["mapping"]
     assert mapping["tenant"] == "t1"
-    assert mapping["sys_hash"] == "hash1"
+    assert mapping["scope_hash"] == "hash1"
     assert json.loads(mapping["response_json"])["id"] == "x"
 
 
@@ -92,7 +92,7 @@ async def test_lookup_hit_returns_decoded_body(
 
     hit = await cache.lookup(
         tenant="t1",
-        sys_hash="hash1",
+        scope_hash="hash1",
         embedding=np.array([1, 0, 0, 0], dtype=np.float32),
     )
 
@@ -109,7 +109,7 @@ async def test_lookup_miss_when_nothing_in_namespace(
 
     hit = await cache.lookup(
         tenant="t1",
-        sys_hash="hash1",
+        scope_hash="hash1",
         embedding=np.array([1, 0, 0, 0], dtype=np.float32),
     )
     assert hit is None
@@ -129,7 +129,7 @@ async def test_lookup_miss_when_best_match_below_threshold(
 
     hit = await cache.lookup(
         tenant="t1",
-        sys_hash="hash1",
+        scope_hash="hash1",
         embedding=np.array([1, 0, 0, 0], dtype=np.float32),
     )
     assert hit is None

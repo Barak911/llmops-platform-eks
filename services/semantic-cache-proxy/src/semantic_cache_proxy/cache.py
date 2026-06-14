@@ -6,7 +6,7 @@ schema:
     FT.CREATE semantic-cache ON HASH PREFIX 1 cache:
         SCHEMA
             tenant         TAG
-            sys_hash       TAG
+            scope_hash       TAG
             response_json  TEXT NOINDEX                 (the cached body)
             user_msg       TEXT NOINDEX                 (for debugging only)
             embedding      VECTOR HNSW 6 TYPE FLOAT32
@@ -14,7 +14,7 @@ schema:
                                     DISTANCE_METRIC COSINE
 
 Lookup is two-phase:
-  1. Pre-filter by exact tag match on (tenant, sys_hash) — fast
+  1. Pre-filter by exact tag match on (tenant, scope_hash) — fast
   2. Within the filtered set, KNN-1 the embedding by cosine distance
 
 Cache hit when min_distance <= (1 - similarity_threshold). Because we
@@ -84,7 +84,7 @@ class SemanticCache:
 
         schema = (
             TagField("tenant"),
-            TagField("sys_hash"),
+            TagField("scope_hash"),
             # Stored-but-not-searched fields. RediSearch requires a NOINDEX field
             # to also be SORTABLE, otherwise it rejects the schema ("Non-Sortable
             # non-Indexable fields are ignored"). SORTABLE just keeps the value
@@ -114,16 +114,16 @@ class SemanticCache:
         self,
         *,
         tenant: str,
-        sys_hash: str,
+        scope_hash: str,
         embedding: np.ndarray,
     ) -> CacheHit | None:
-        """KNN-1 search within (tenant, sys_hash) namespace.
+        """KNN-1 search within (tenant, scope_hash) namespace.
 
         Returns CacheHit if best match's similarity >= threshold, else None.
         """
         # RediSearch syntax: tag filters + KNN are combined in one query
         query = (
-            Query(f"(@tenant:{{{tenant}}} @sys_hash:{{{sys_hash}}})=>[KNN 1 @embedding $vec AS dist]")
+            Query(f"(@tenant:{{{tenant}}} @scope_hash:{{{scope_hash}}})=>[KNN 1 @embedding $vec AS dist]")
             .return_fields("response_json", "user_msg", "dist")
             .dialect(2)
         )
@@ -161,7 +161,7 @@ class SemanticCache:
         self,
         *,
         tenant: str,
-        sys_hash: str,
+        scope_hash: str,
         user_msg: str,
         embedding: np.ndarray,
         response_body: dict[str, Any],
@@ -172,7 +172,7 @@ class SemanticCache:
             cache_key,
             mapping={
                 "tenant": tenant,
-                "sys_hash": sys_hash,
+                "scope_hash": scope_hash,
                 "user_msg": user_msg,
                 "response_json": json.dumps(response_body),
                 "embedding": embedding.astype(np.float32).tobytes(),

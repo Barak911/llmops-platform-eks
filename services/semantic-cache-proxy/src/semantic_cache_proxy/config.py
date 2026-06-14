@@ -94,8 +94,10 @@ class Settings(BaseSettings):
         default=True,
         description=(
             "Coalesce concurrent identical cache misses: only the first computes "
-            "and stores; the rest await it and re-check the cache. Prevents a "
-            "stampede of N identical prompts all hitting the upstream at once."
+            "and stores; the rest await it and re-check the cache. NOTE: this is "
+            "IN-PROCESS (per pod) — with N replicas, up to N upstream calls can "
+            "still race on the same miss. It collapses the within-pod stampede, not "
+            "the cross-replica one; a distributed Redis lock would be needed for that."
         ),
     )
     require_tenant_header: bool = Field(

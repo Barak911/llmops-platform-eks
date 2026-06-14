@@ -92,7 +92,7 @@ async def test_alice_query_returns_alice_cache(
 
     hit = await cache.lookup(
         tenant="alice",
-        sys_hash="abc123",
+        scope_hash="abc123",
         embedding=np.array([0.5, 0.5, 0.5, 0.5], dtype=np.float32),
     )
 
@@ -121,7 +121,7 @@ async def test_bob_query_with_no_match_in_his_namespace_returns_miss(
 
     hit = await cache.lookup(
         tenant="bob",
-        sys_hash="abc123",  # same system prompt as Alice's
+        scope_hash="abc123",  # same system prompt as Alice's
         embedding=np.array([0.5, 0.5, 0.5, 0.5], dtype=np.float32),  # same embedding
     )
 
@@ -150,13 +150,13 @@ async def test_above_threshold_distance_is_not_a_hit(
 
     hit = await cache.lookup(
         tenant="alice",
-        sys_hash="abc",
+        scope_hash="abc",
         embedding=np.array([1.0, 0.0, 0.0, 0.0], dtype=np.float32),
     )
     assert hit is None
 
 
-async def test_sys_hash_isolates_within_tenant(
+async def test_scope_hash_isolates_within_tenant(
     cache: SemanticCache, fake_redis_client: MagicMock
 ) -> None:
     """Even one tenant with two different system prompts MUST get separated caches.
@@ -165,14 +165,14 @@ async def test_sys_hash_isolates_within_tenant(
     'legal assistant' a question? Don't return that answer to Alice's
     'coding assistant' even though it's the same tenant.
 
-    We model this the same way as the cross-tenant case: a different sys_hash
+    We model this the same way as the cross-tenant case: a different scope_hash
     in the query string means the prefilter narrows differently.
     """
     fake_redis_client.ft.return_value.search.return_value = _fake_search_result(None)
 
     hit = await cache.lookup(
         tenant="alice",
-        sys_hash="coding_hash",  # different from where the response was stored
+        scope_hash="coding_hash",  # different from where the response was stored
         embedding=np.array([0.5, 0.5, 0.5, 0.5], dtype=np.float32),
     )
 

@@ -85,10 +85,10 @@ async def cache(redis_url):
 async def test_ensure_index_store_and_hit(cache):
     emb = _vec(1.0)
     await cache.store(
-        tenant="alice", sys_hash="s1", user_msg="hello",
+        tenant="alice", scope_hash="s1", user_msg="hello",
         embedding=emb, response_body={"choices": [{"message": {"content": "hi"}}]},
     )
-    hit = await _lookup_eventually(cache, tenant="alice", sys_hash="s1", embedding=emb)
+    hit = await _lookup_eventually(cache, tenant="alice", scope_hash="s1", embedding=emb)
     assert hit is not None
     assert hit.response_body["choices"][0]["message"]["content"] == "hi"
 
@@ -97,10 +97,10 @@ async def test_ensure_index_store_and_hit(cache):
 async def test_real_tenant_isolation(cache):
     emb = _vec(1.0)
     await cache.store(
-        tenant="alice", sys_hash="s1", user_msg="secret",
+        tenant="alice", scope_hash="s1", user_msg="secret",
         embedding=emb, response_body={"x": "alice-only"},
     )
     # Confirm it's actually indexed for alice first (avoid a false pass from lag).
-    assert await _lookup_eventually(cache, tenant="alice", sys_hash="s1", embedding=emb) is not None
+    assert await _lookup_eventually(cache, tenant="alice", scope_hash="s1", embedding=emb) is not None
     # Same vector, different tenant → must miss against the real index.
-    assert await cache.lookup(tenant="bob", sys_hash="s1", embedding=emb) is None
+    assert await cache.lookup(tenant="bob", scope_hash="s1", embedding=emb) is None

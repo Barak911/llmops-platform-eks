@@ -1,0 +1,99 @@
+# NetworkPolicies for the `llm` namespace.
+#
+# Enforced by the VPC CNI NetworkPolicy controller (enabled via the vpc-cni addon
+# `enableNetworkPolicy=true` in infra/eks.tf — without that, these are no-ops).
+#
+# Posture: default-deny ingress, then explicit allows. The point is to lock down
+# the UNAUTHENTICATED internal services (vLLM, Redis) so no arbitrary pod can
+# reach them — closing the "any pod can spend the GPU directly, bypassing the
+# gateway" hole. The proxy (entry point) and LiteLLM (protected by master_key)
+# stay broadly reachable so port-forward and clients work; their boundary is auth,
+# not the network. Egress is intentionally unrestricted (model pulls, provider
+# APIs, DNS). Kubelet health probes are auto-allowed by the CNI.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-ingress
+  namespace: llm
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
+  # No ingress rules → deny all ingress unless another policy allows it.
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-prometheus-scrape
+  namespace: llm
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: observability
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-proxy-ingress # entry point: reachable by clients / port-forward
+  namespace: llm
+spec:
+  podSelector:
+    matchLabels:
+      app: semantic-cache-proxy
+  policyTypes: [Ingress]
+  ingress:
+    - ports:
+        - port: 8080
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-litellm-ingress # auth boundary is master_key, not the network
+  namespace: llm
+spec:
+  podSelector:
+    matchLabels:
+      app: litellm
+  policyTypes: [Ingress]
+  ingress:
+    - ports:
+        - port: 4000
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-vllm-from-litellm-only # vLLM has no auth — lock it to the gateway
+  namespace: llm
+spec:
+  podSelector:
+    matchLabels:
+      app: vllm
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: litellm
+      ports:
+        - port: 8000
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-redis-from-proxy-only # Redis has no auth — lock it to the proxy
+  namespace: llm
+spec:
+  podSelector:
+    matchLabels:
+      app: redis-stack
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: semantic-cache-proxy
+      ports:
+        - port: 6379

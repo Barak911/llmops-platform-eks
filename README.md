@@ -211,15 +211,16 @@ what a production deployment would add:
 - **Streaming end-to-end** — the cache proxy rejects `stream: true`; vLLM and LiteLLM support it, the proxy is the gap.
 - **Quantization & inference optimization** — bf16 on an L4 is memory-bandwidth bound (a captured run measured ~15 tok/s single-stream, ~119 tok/s aggregate at 8 concurrent with zero queue depth — see [`docs/load-test-drill.md`](docs/load-test-drill.md)); FP8/INT4 would roughly double per-stream throughput. No chunked prefill or speculative decoding.
 - **Multi-model / multi-replica serving** — one model, one GPU, one vLLM replica; no HPA/KEDA on LLM signals (queue depth, KV-cache pressure), no model registry, no A/B or canary routing, no batch-inference path. Fine-tuning is entirely out of scope.
+- **Cross-replica cache coordination** — the cache proxy's single-flight miss-coalescing is in-process (per pod); with 2 replicas, up to one upstream call per replica can still race on the same miss. A distributed Redis lock would close that; the proxy runs 2 replicas for availability and treats single-flight as a best-effort guard.
 
 **Operations & reliability**
-- **On-call & SLOs** — there are PrometheusRules (fallback-rate, TTFT p95, Pending GPU pod, KV-cache, vLLM-down) and Alertmanager is enabled, but alerts route to the default `null` receiver — no real paging integration (PagerDuty/Slack), no SLO error budgets.
+- **On-call & SLOs** — PrometheusRules (fallback-rate, TTFT p95, Pending GPU pod, KV-cache, vLLM-down) route through Alertmanager to a real webhook receiver (an in-cluster sink that logs each alert, proving the path end-to-end); production swaps that for PagerDuty/Slack. No SLO error budgets, and the rule thresholds aren't yet tied to a measured SLO.
 - **Backup/DR for state** — disaster recovery is rebuild-from-git, which restores config but not Prometheus/Langfuse history; no Velero or volume snapshots.
 - **Progressive delivery & upgrades** — no Argo Rollouts/canary, no documented EKS/chart upgrade runbook.
 - **Load-testing depth** — there's a captured k6 benchmark ([`docs/load-test-drill.md`](docs/load-test-drill.md)), but only one concurrency point; no full throughput-vs-concurrency sweep or latency SLO regression gate.
 
 **Security & tenancy**
-- **Network policy & TLS** — no NetworkPolicies, plain HTTP in-cluster, services reached by port-forward; production needs default-deny, mTLS or per-service certs, and an authenticated Ingress for LiteLLM/Argo/Grafana.
+- **Network policy & TLS** — NetworkPolicies are in force (VPC CNI controller enabled): a default-deny baseline in the `llm` namespace plus targeted allows that lock the unauthenticated internal services (vLLM, Redis) to just their legitimate callers. Still missing: in-cluster mTLS/TLS (traffic is plain HTTP), Pod-to-Pod encryption, and an authenticated Ingress for LiteLLM/Argo/Grafana (reached by port-forward today).
 - **Pod hardening** — workloads run with `securityContext` (non-root where the image supports it, dropped capabilities, seccomp `RuntimeDefault`), but not full `readOnlyRootFilesystem` everywhere, no Pod Security Standards admission, and no image scanning/signing.
 - **AuthN/Z & tenant enforcement** — LiteLLM requires a `master_key` (the proxy authenticates with it; unauthenticated calls 401), but per-tenant **virtual keys** with budgets/rate-limits/quotas need a Postgres `DATABASE_URL` this sandbox doesn't run. Tenant identity in the cache is still a client-supplied header (the GraphRAG blueprint specifies the JWT-derived fix).
 - **Guardrails in the serving path** — no input/output moderation or PII redaction (prompts can reach OTel span attributes).

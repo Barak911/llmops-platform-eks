@@ -26,13 +26,13 @@ class CacheKeyParts:
     """
 
     tenant_id: str
-    system_prompt_hash: str  # 16-hex-char SHA-256 prefix; enough for collision safety
+    scope_hash: str  # 16-hex-char SHA-256 prefix; enough for collision safety
     user_message: str  # the text we embed
 
     @property
     def redis_namespace(self) -> str:
         """Redis key prefix scoping this entry's namespace."""
-        return f"{self.tenant_id}:{self.system_prompt_hash}"
+        return f"{self.tenant_id}:{self.scope_hash}"
 
 
 def parts_from_chat_request(
@@ -105,6 +105,6 @@ def parts_from_chat_request(
 
     return CacheKeyParts(
         tenant_id=tenant_id,
-        system_prompt_hash=scope_hash,
+        scope_hash=scope_hash,
         user_message=user_message,
     )
