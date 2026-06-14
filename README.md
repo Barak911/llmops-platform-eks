@@ -46,15 +46,23 @@ production.
 
 ## See it running
 
-**Argo CD app-of-apps** — one root Application reconciling every platform component from git:
+**Argo CD — every platform component reconciled from git** (app-of-apps; all Applications Healthy/Synced):
 
-![Argo CD app-of-apps](docs/screenshots/argocd-resource-tree.png)
+![Argo CD applications](docs/screenshots/argocd-app-of-apps.png)
+
+**Argo CD — app-of-apps tree** — one root Application fanning out to each component in sync-wave order:
+
+![Argo CD app-of-apps tree](docs/screenshots/argocd-resource-tree.png)
+
+**Argo CD — drilling into the semantic-cache app** — live resource tree down to pods (proxy, Redis Stack, dashboard):
+
+![Argo CD semantic-cache](docs/screenshots/argocd-semantic-cache.png)
 
 **Grafana — cluster observability** (kube-prometheus-stack, live data across all namespaces):
 
-![Grafana cluster resources](docs/screenshots/grafana-cluster-resources.png)
+![Grafana cluster resources](docs/screenshots/grafana-cluster-resources.jpg)
 
-**Grafana — LLM dashboard** (vLLM serving Llama 3.1 8B under load): aggregate output throughput, TTFT, KV-cache utilization, concurrency, per-deployment success/fallback, and per-model spend. The dashboard is defined as code in [`k8s/observability/20-grafana-dashboard-llm.yaml`](k8s/observability/20-grafana-dashboard-llm.yaml).
+**Grafana — LLM dashboard** (vLLM serving Llama 3.1 8B under load): aggregate output throughput, TTFT, KV-cache utilization, concurrency, per-deployment success/fallback, and per-model spend. This capture is from a k6 load test — the TTFT spikes and the climb in Claude's request rate and spend are the gateway failing over from the saturated GPU to the hosted fallback, then recovering. The dashboard is defined as code in [`k8s/observability/20-grafana-dashboard-llm.yaml`](k8s/observability/20-grafana-dashboard-llm.yaml).
 
 ![Grafana LLM dashboard](docs/screenshots/grafana-llm-dashboard.png)
 
